@@ -197,6 +197,41 @@
       "runOptions": {
         "instanceLimit": 1
       }
+    },
+    {
+      "label": "runIT: sync descriptors",
+      "detail": "Regenerate enums, limits and errors.json, collect the bundle (dist/descriptors/), validate everything",
+      "type": "process",
+      "command": "sh",
+      "args": [
+        "${workspaceFolder}/tools/descriptors/sync.sh"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/tools/descriptors/sync.ps1"
+        ]
+      },
+      "options": {
+        "statusbar": {
+          "hide": false,
+          "label": "$(sync) descriptors",
+          "detail": "Regenerate and validate the descriptors"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      }
     }
   ],
   "inputs": [

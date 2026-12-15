@@ -1,6 +1,10 @@
 build*/
 sdkconfig*.old
 managed_components/
+# The descriptor bundle (tools/descriptors) and Python's caches.
+dist/
+__pycache__/
+.venv/
 .cache/
 
 # VS Code: the shared tasks and the recommended extensions are in git, each one's own settings are not.

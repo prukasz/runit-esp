@@ -1,0 +1,130 @@
+"""Collects the descriptors that live next to the code into one bundle folder, which the app takes by firmware version.
+
+  <bundle>/devices/     device_*.json                         (components/devices/**/)
+  <bundle>/contracts/   contract_*.json with scope "device"   (components/sys/** and others)
+  <bundle>/services/    contract_*.json with scope "system"
+  <bundle>/providers/   provider_*.json                       (components/providers/**/)
+  <bundle>/blocks/      block_*.json                          (components/vm/vm_blocks/**/)
+  <bundle>/common/      errors.json, enums.json, limits.json (the last two written by their generators), board*.json (--boards)
+  <bundle>/schemas/     the schemas, so the bundle validates on its own
+  <bundle>/bundle.json  what the bundle is: its format version and the firmware version (git describe) it was made from
+
+A copy is the same JSON with `$schema` first, pointing at <bundle>/schemas/. A block's copy also gets `wire_id` and
+`state_len`, read from its C definition (_blocks.py); the descriptor next to the code holds neither. Files of the bundle
+that no longer come from anything are deleted. Nothing in the bundle is edited by hand. The default bundle is
+dist/descriptors (ignored by git); --out DIR or RUNIT_BUNDLE_OUT puts it elsewhere.
+
+Usage: python tools/descriptors/generate_bundle.py [--out DIR] [--boards DIR]
+"""
+import subprocess
+
+from _blocks import block_numbers, state_lengths
+from _common import (BOARDS_DIR, BUNDLE, COMPONENTS_DIR, ROOT, SCHEMAS_DIR, fail, load_json, read, rel, render,
+                     schema_ref, sources, write_text)
+
+BUNDLE_FORMAT = 1
+ERRORS = COMPONENTS_DIR / "core" / "errors" / "errors.json"
+GENERATED_ELSEWHERE = {"common/enums.json", "common/limits.json"}  # written by generate_enums.py / generate_limits.py
+MANIFEST = "bundle.json"
+
+
+def guard():
+    """Refuses a bundle folder whose files this script could delete by mistake."""
+    if BUNDLE == ROOT or BUNDLE in ROOT.parents or BUNDLE.parent == BUNDLE:
+        fail(f"--out {BUNDLE}: the bundle needs a folder of its own")
+    for kept in (COMPONENTS_DIR, SCHEMAS_DIR, ROOT / "config", ROOT / "main", ROOT / "tools"):
+        if BUNDLE == kept or kept in BUNDLE.parents:
+            fail(f"--out {BUNDLE}: inside {rel(kept)}, which is kept in git")
+    foreign = [p for p in BUNDLE.rglob("*") if p.is_file() and p.relative_to(BUNDLE).as_posix() not in GENERATED_ELSEWHERE] \
+        if BUNDLE.is_dir() else []
+    if foreign and not (BUNDLE / MANIFEST).exists():
+        fail(f"--out {BUNDLE}: not empty and not a bundle (no {MANIFEST}): choose an empty folder")
+
+
+def plan():
+    """{path in the bundle: (source file, schema file)} of every descriptor copy."""
+    files = {}
+    for path in sources(".json"):
+        if path.name.startswith("device_"):
+            target, schema = f"devices/{path.name}", "device.schema.json"
+        elif path.name.startswith("contract_"):
+            scope = load_json(path).get("scope", "device")
+            target, schema = f"{'services' if scope == 'system' else 'contracts'}/{path.name}", "contract.schema.json"
+        elif path.name.startswith("provider_"):
+            target, schema = f"providers/{path.name}", "provider.schema.json"
+        elif path.name.startswith("block_"):
+            target, schema = f"blocks/{path.name}", "vm-block.schema.json"
+        else:
+            continue
+        if target in files:
+            fail(f"{rel(path)} and {rel(files[target][0])} would both become {target} of the bundle")
+        files[target] = (path, schema)
+    files["common/errors.json"] = (ERRORS, "errors.schema.json")
+    if BOARDS_DIR is not None:
+        if not BOARDS_DIR.is_dir():
+            fail(f"--boards {BOARDS_DIR}: not a folder")
+        for board in sorted(BOARDS_DIR.glob("board*.json")):
+            files[f"common/{board.name}"] = (board, "board.schema.json")
+    return files
+
+
+def copy_of(source, schema, target):
+    """The descriptor with `$schema` first, pointing at the bundle's schemas/."""
+    if not source.exists():
+        fail(f"{rel(source)} not found (expected for {target} of the bundle)")
+    document = load_json(source)
+    document.pop("$schema", None)
+    if schema == "vm-block.schema.json":
+        document = with_block_type(source, document)
+    return {"$schema": schema_ref(BUNDLE / target, schema), **document}
+
+
+def with_block_type(source, document):
+    """The block descriptor with the number and the state size of its C definition (VM_BLK_<ID>)."""
+    written = sorted({"wire_id", "state_len"} & set(document))
+    if written:
+        fail(f"{rel(source)}: {', '.join(written)} come from the C definition: remove them")
+    numbers, limit = block_numbers()
+    lengths, problems = state_lengths()
+    macro = f"VM_BLK_{document['id'].upper()}"
+    if problems:
+        fail("; ".join(problems))
+    if macro not in numbers:
+        fail(f"{rel(source)}: {macro} is defined by no block (VM_BLOCK_TYPE_DEFINE)")
+    if numbers[macro] >= limit:
+        fail(f"{rel(source)}: {macro} is {numbers[macro]}, not below VM_BLOCK_TYPES_MAX ({limit})")
+    head = {key: document[key] for key in ("schemaVersion", "kind", "id") if key in document}
+    return {**head, "wire_id": numbers[macro], "state_len": lengths[macro], **document}
+
+
+def firmware_version():
+    """`git describe` of runit-esp, or None without git."""
+    try:
+        done = subprocess.run(["git", "-C", str(ROOT), "describe", "--tags", "--always", "--dirty"],
+                              capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
+def main():
+    guard()
+    texts = {target: render(copy_of(source, schema, target)) for target, (source, schema) in sorted(plan().items())}
+    schemas = sorted(SCHEMAS_DIR.glob("*.schema.json"))
+    if not schemas:
+        fail(f"no schema in {rel(SCHEMAS_DIR)}")
+    texts.update({f"schemas/{path.name}": read(path) for path in schemas})
+    texts[MANIFEST] = render({"kind": "bundle", "format": BUNDLE_FORMAT, "firmware": firmware_version()})
+    changed = [target for target, text in texts.items() if write_text(BUNDLE / target, text)]
+    keep = set(texts) | GENERATED_ELSEWHERE
+    stale = [p for p in sorted(BUNDLE.rglob("*")) if p.is_file() and p.relative_to(BUNDLE).as_posix() not in keep]
+    for path in stale:
+        path.unlink()
+    for folder in sorted((p for p in BUNDLE.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    print(f"{rel(BUNDLE)}: {len(texts)} files, {len(changed)} changed, {len(stale)} stale removed")
+
+
+if __name__ == "__main__":
+    main()
