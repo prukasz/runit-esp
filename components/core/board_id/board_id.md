@@ -1,0 +1,17 @@
+# board_id
+
+The board's identity: its id in the project, its name, a boot id and a build id.
+
+## Logic
+- Id and name are one stored value, written whole: a cut-off save keeps the old pair. Missing or invalid: the defaults.
+- The boot id is random per boot: a peer that sees a new one knows the board restarted.
+- The build id comes from the firmware image: two boards with the same one run the same build.
+- The name lives only here; Bluetooth and MQTT take it from here.
+
+## Flow
+1. At boot, after the store is ready and before anyone reads the identity, it is loaded.
+2. A new id and name are saved but not used yet.
+3. The sessions apply it one tick later, so the reply to the command still leaves under the old id. Then they tell the peers. No restart.
+
+## Constraints
+- The board does not check that names are unique in a project: the app does.

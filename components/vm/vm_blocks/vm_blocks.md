@@ -1,0 +1,36 @@
+# vm_blocks
+
+The block palette: the block types the VM can run. The core knows no block. It looks a type up in the palette and calls it. Dependencies run from blocks to core, never back.
+
+## Logic
+
+- Logic blocks:
+  - formulas: float and bitwise
+  - routing: IF (its condition is always a formula) and SWITCH
+  - loops: FOR, and ITERATE (for each element)
+  - data: SET, CLONE
+  - timing and pulses: EDGE, IEC timers, LATCH, PERIODIC, COUNTER (IEC up, down and up/down), INCREMENT
+  - values: MAP, RANDOM, CLOCK
+  - side effects: ACTION (queues a stored action), ON_EVENT, SHOW_SCREEN
+- Device blocks: one block per device contract (IO, HBRIDGE, power monitor, regulator, supply, USB-PD) and one per device type with its own ops (servo, motor driver, regulator, DC motor), all running on one shared engine.
+- Each block registers itself with a fixed number. Logic blocks use the low numbers and device blocks the high ones. There is no central list, and numbers never change.
+- The pin shape and the state size are enforced at load, before the block's own check. Block bodies never check them again.
+- Each block has a descriptor that is published to the app.
+
+## Device blocks
+
+- Inputs are the op's argument fields in order. A field with no wire uses a constant from the state. The device does the range checks.
+- Kinds of op:
+  - change: a setting, sent on the first enabled pass and whenever an argument changes
+  - edge: sent once per rising enable
+  - read: asked on every enabled pass and written to the outputs
+- While disabled, a block may send one idle op of the same contract (for example force low, brake or coast), using the address fields it last sent.
+- ENO is on while the device accepts the calls (for edge ops, a pulse). A failed call is reported and clears ENO.
+- A wireless remote read with no value yet, or a stale one, keeps the outputs, clears ENO and is not reported.
+- Ops that do not map to one value (masks, arrays, setup structs) are not exposed as blocks.
+
+## Constraints
+
+- COUNTER reads its count from its output every pass, so a retained value or a write from the app carries on with no second copy. Up and down are sampled every pass, so enabling the block is never an edge.
+- ITERATE links each element into its item cell rather than copying it, so the body works on the element itself. It resolves the array again on every turn, because the body may replace it. Elements of a heap tree cannot be linked and are walked by index.
+- INCREMENT works in place in the variable's own type and holds at the ends of that type. A counter that wraps is COUNTER.

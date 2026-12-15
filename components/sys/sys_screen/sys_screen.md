@@ -1,0 +1,27 @@
+# sys_screen
+
+LVGL screens and widgets created at run time on the render adapter. Each object has an ID given from above.
+
+## Logic
+
+- Screens and widgets share one static table of IDs. Objects live in the render adapter's pool, and this module allocates nothing itself. The pool alone decides how much fits, so there is no separate screen limit.
+- Each object has exactly one parent. A screen has none. A widget's parent is an existing object. Parents are always created before their children, so the tree has no cycles.
+- Types: screen, container, label, bar, arc (a gauge), LED, chart (the last values as a line).
+- Properties are single scalar values (position and size are separate X, Y, width and height), plus text, colours, font, range, points, corner radius and border width. A type supports a fixed set of properties. A value with zero length resets the property to its default or inherited value.
+- Shapes (rounded rectangles, circles) are containers with a radius and a border. Symbols are just text.
+- The module remembers which screen is shown. The app watches it so it can mirror the display.
+- A table slot is freed only when the engine reports the object deleted, whatever the reason (removal, the parent's removal, an engine reset). The table therefore never holds a dead object.
+
+## Flow
+
+1. Add: check the ID and the type, then (under the render lock) the parent, a free ID and the pool reserve. Then the engine creates the object.
+2. Set: check that the property belongs to the type, the value size, the maximum value, and the pool room for text. Then the engine applies it. Both the app and the VM (through its screen adapter) set properties through the router.
+3. Remove: deletes the object and everything inside it.
+4. Show: only a screen can be shown.
+5. A render reset removes every object.
+6. The app stores the screens as a record that runs at start, after the render adapter is set up.
+
+## Constraints
+
+- Every call takes the render lock and calls the engine only while holding it.
+- The table of types and properties is a separate unit. Other modules see it only through the "property size" query.

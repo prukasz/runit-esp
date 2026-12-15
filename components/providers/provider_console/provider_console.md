@@ -1,0 +1,16 @@
+# provider_console
+
+The board's console (UART0 plus USB-Serial-JTAG) as a single wired, framed system provider.
+
+## Logic
+
+- The console uses the framed UART line format (COBS plus CRC). Anything that does not decode (boot ROM text, panics, logs) is dropped silently, so host tools can still print it as text.
+- The line (drivers, TX queue, tasks) is created on the first create and kept. Only one console provider can exist at a time.
+- TX is written to both outputs. UART0 skips frames that do not fit in its buffer, so a slow UART never stalls USB.
+
+## Flow
+
+1. Created once at boot as a system provider, before the GPIO device, so the console pins are reserved first.
+2. RX: each valid frame goes out of the provider's port whole.
+3. TX: the port input queues the frame (urgent first, spare limited to half), waiting a bounded time unless no-wait. A frame that is not taken is dropped.
+4. Remove: after it returns, the RX task never sends out of the port again.

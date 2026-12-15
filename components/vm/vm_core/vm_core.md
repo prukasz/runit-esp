@@ -1,0 +1,47 @@
+# vm_core
+
+The program runtime. It runs a program that the app compiles off the device and uploads (objects, accessors and blocks), executed as scan passes like a PLC. This is the core only. The block types live in `vm_blocks`.
+
+## Logic
+
+- One arena per program, with three ID spaces:
+  - Objects: typed values or arrays, optionally named. A tree is an array of pointers to child objects.
+  - Accessors: a root object plus index steps (fixed, read from another accessor, or child by name). Fixed paths are resolved once at load.
+  - Blocks: config, input accessors, output objects, enable accessors, state.
+- Heap objects are built at run time. Ownership is a tree: a heap object hangs in at most one pointer cell, and losing that cell frees it with everything below it.
+- Rules:
+  - The client sorts the blocks and the board never does. Block order is execution order.
+  - Every block is called every pass and acts on every pass it is enabled. Values are levels with no hidden "new data" state. An event is a pulse that lasts one pass.
+  - A block that does not act keeps its outputs and drops ENO. Routers (IF, SWITCH) write every output as an enable gate.
+  - On error a block either stops the flow below it (ENO off) or continues. Either way it reports, once per episode of the same root cause.
+  - Everything from the wire is untrusted. IDs, counts and lengths are checked before anything is stored.
+- Change tracking: every object keeps the window its value last changed in. Readers (telemetry, retained values, screen bindings) compare windows, so readers of any pace share one mark. A write marks an object only when it changes the value.
+- Hooks let modules follow the program without being part of it. They sample at the end of each pass and reset with the program. They never wait.
+- Run modes: normal (fixed pass period, an overrun restarts the period), scan (one pass per command), block (one block per command, sampling at each stop), pause and resume, reset. Slow motion is a debugging aid.
+- A block watchdog reports a block that runs too long, once until it recovers.
+- Telemetry sends changed objects out of the VM's data matrix port, in the same record format the app uses to write them, so one decoder handles both directions. With no link nothing is sampled. A lost frame counts as sent.
+- Retained values are kept by name, type and size in one NVS record, captured periodically when they change and on teardown, and restored at load.
+- Events: a queued subscription fills the per-pass event queue, only while the program has an event block.
+- The VM publishes its own state, load, hang and recovery events.
+
+## Flow
+
+1. Load order: open (an empty program of a given size), objects, initial data and links, accessors, blocks one by one, then start. The first start checks that the program is complete.
+2. Fail closed: any failing load step discards the whole program and the upload starts again from open. A program is never rolled back piece by piece.
+3. While the program runs, adding is refused. Data writes become runtime overrides applied at the next pass start, and protected objects are refused. Open replaces the running program.
+4. A pass:
+   - latch the clock
+   - take this pass's events
+   - apply the overrides
+   - run the blocks in order (a span owner such as FOR runs its range)
+   - run the sample hooks
+   - hand over the retained values
+5. Safe state: the VM listens inline to the board's SAFE. It asks for a retain save and a stop, and never waits. A fault latch records the device until it is acknowledged.
+6. Actions requested by the program are queued to a router task, never run inside a pass.
+
+## Constraints
+
+- Reporting pauses the block watchdog, so logging is not counted as block time.
+- The supervisor waits on a notification, so pause, step and load take effect at once.
+- The VM sits above `sys_actions` and the device layer. Nothing below it knows the VM.
+- There is no limit on the duration of a whole pass. Only individual blocks are watched.

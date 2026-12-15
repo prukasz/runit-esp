@@ -1,0 +1,31 @@
+# sys_mqtt
+
+The board's MQTT link: one TCP socket and MQTT session to a broker, kept up by a single worker task, carrying channels (topic pairs) for the MQTT providers.
+
+## Logic
+
+- The link owns the client, the socket, the send queues and the channels. Nothing else reaches the client. The provider driver lives in the providers layer.
+- The link starts off at boot. It is wanted from CONNECT (sent by the app or the boot record) until DISCONNECT. The status reports whether it is enabled.
+- The link waits for Wi-Fi and never starts it, so it never undoes a Wi-Fi disconnect and never races a Wi-Fi connect.
+- A channel has a subscribe filter, which is a full MQTT filter, and a publish topic. A message goes to every channel whose filter matches it. A filter shared by several channels is subscribed at the broker once, and unsubscribed only when the last of those channels closes.
+- A reply topic ending in "/+" takes the level matched by the last "+" of the subscribe filter, so a reply goes back to the peer that wrote. When nothing matches, the reply is dropped.
+- Topics are checked when they are set. A publish topic must not contain wildcards, apart from a trailing "/+", because publishing to a wildcard makes the broker close the board's whole session.
+- Firmware code can publish on any topic without a channel. Receiving always needs a channel.
+- Each channel's reader is told the link state, online or not.
+
+## Flow
+
+1. Worker states:
+   - offline: waits for a retry time and for Wi-Fi to be connected
+   - connecting: the socket is open, CONNECT has been sent, and the worker waits for the CONNACK
+   - online
+   A disconnect request is checked before every turn, so a link that is still connecting stops without ever going online.
+2. While the link is not wanted, the worker sleeps without a timeout. While it is wanted, the worker polls, to notice Wi-Fi coming up.
+3. Send: the message is queued together with its topic (normal or urgent queue), and the worker publishes it. The caller chooses how long to wait for room in the queue.
+
+## Constraints
+
+- Nothing is queued before the link has first been online, so no stale messages are flushed on the first connect.
+- The worker's stack and the queues are created on first use and then kept. A board that never uses MQTT spends no RAM on them.
+- A packet that is longer than the RX buffer is reported and skipped. The session stays up.
+- Channel state lives in the link, so the provider slots stay small.
