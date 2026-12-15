@@ -1,9 +1,18 @@
+/**
+ * @file sys_watch_errors.h
+ * @brief Error definitions of the watch service (MODULE_ID_WATCH).
+ */
+
 #pragma once
 
 #include "errors.h"
 #include "sys_watch_id.h"
 
-/* Every tag but FULL and NO_VALUE/STALE carries the watch's id. */
+/**
+ * @brief Error map of sys_watch: every tag except NO_VALUE and STALE carries the watch's id.
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_WATCH_MAP(X, M)                                                                                         \
   X(M, ERR_WATCH_NOT_FOUND, 1, ERR_SEV_MEDIUM, { uint8_t id; })                                                         \
   X(M, ERR_WATCH_NOT_READ,  2, ERR_SEV_MEDIUM, { uint8_t id; }) /* ADD/read: request is no read */                      \

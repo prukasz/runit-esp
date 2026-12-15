@@ -1,8 +1,3 @@
-#pragma once
-#include <sdkconfig.h>
-#include "errors.h"
-#include "vm_obj.h"
-
 /**
  * @file vm_sub.h
  * @brief VM object subscription and telemetry mechanism.
@@ -24,6 +19,11 @@
  * A new subscription starts with a full snapshot: at the end of the next pass,
  * or at once if the VM is stopped.
  */
+
+#pragma once
+#include <sdkconfig.h>
+#include "errors.h"
+#include "vm_obj.h"
 
 /**
  * @brief Initialize subscription subsystem and hook into vm_exec sample point.
@@ -47,7 +47,7 @@ MUST_USE err_h vm_sub_subscribe(const uint16_t* ids, uint16_t count);
 
 /**
  * @brief Take over a new subscription list, then send what changed since the
- *        last sample (ADD_OBJECTS / SET_DATA frames). Called by vm_exec's sample hook (vm_exec_add_hooks) at
+ *        last sample (ADD_OBJECTS / DATA frames). Called by vm_exec's sample hook (vm_exec_add_hooks) at
  *        the end of every completed pass; must not run concurrently with a pass.
  */
 void vm_sub_scan(void);
@@ -59,13 +59,14 @@ void vm_sub_reset(void);
 
 /**
  * @brief Returns the number of currently subscribed objects.
+ * @return Number of subscribed object IDs.
  */
 uint16_t vm_sub_count(void);
 
 /**
  * @brief Inspect the currently subscribed IDs.
  *
- * @param out_count Optional pointer to receive count.
+ * @param[out] out_count Optional pointer to receive count.
  * @return Pointer to internal array of subscribed IDs.
  */
 const uint16_t* vm_sub_get_ids(uint16_t* out_count);

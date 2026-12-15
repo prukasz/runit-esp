@@ -1,3 +1,15 @@
+/**
+ * @file vm_router.h
+ * @brief Remote interface of the VM (MODULE_ID_VM): build, run and watch a program over the router.
+ *
+ * Every record layout is a packed struct of vm_wire.h. The same ops carry the program to the board and the board's
+ * values back: the telemetry, PUSHes out of the port of MODULE_ID_VM, is `[VM_OP_DATA][n]{records}` for values and
+ * `[VM_OP_ADD_OBJECTS][n]{records}` for the heap objects the app never uploaded (vm_sub.c), so the app parses both
+ * directions with one decoder.
+ *
+ * Ops never renumber. A failing load op (OPEN to ADD_BLOCK, and the first start) discards the whole program (fail
+ * closed, vm_core.md), so the upload restarts at OPEN.
+ */
 #pragma once
 
 #include "router_table.h"
@@ -7,18 +19,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Remote interface of the VM (MODULE_ID_VM, VM_CORE.MD "Remote"): build, run and watch a program.
- *
- * Every record layout is a packed struct of vm_wire.h. The same ops carry the program to the board and the board's
- * values back: the telemetry, PUSHes out of the port of MODULE_ID_VM, is `[VM_OP_DATA][n]{records}` for values and
- * `[VM_OP_ADD_OBJECTS][n]{records}` for the heap objects the app never uploaded (vm_sub.c), so the app parses both
- * directions with one decoder.
- *
- * Ops never renumber. A failing load op (OPEN to ADD_BLOCK, and the first start) discards the whole program (fail
- * closed, VM_CORE.MD), so the upload restarts at OPEN.
- */
 
 /**
  * @brief The table, once: X(P, OP_NAME, op code, key_t, value_t, flags) (cmd_table.h).

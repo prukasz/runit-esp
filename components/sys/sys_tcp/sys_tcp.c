@@ -18,7 +18,12 @@ ERR_MODULE_DEFINE(MODULE_ID_TCP, ERR_SYS_TCP_MAP)
 /** @brief Send timeout, so a stalled peer cannot hold the sending task forever [ms]. */
 #define TCP_SEND_TIMEOUT_MS 5000u
 
-/** @brief Waits for a non-blocking connect to finish: 0, or the errno (ETIMEDOUT after `timeout_ms`). */
+/**
+ * @brief Waits for a non-blocking connect to finish.
+ * @param fd         The socket whose connect is in progress.
+ * @param timeout_ms The longest wait [ms].
+ * @return 0 when connected, ETIMEDOUT after `timeout_ms`, else the errno of select or of the connect.
+ */
 static int wait_connected(int fd, uint32_t timeout_ms)
 {
     fd_set wfds;
@@ -38,7 +43,13 @@ static int wait_connected(int fd, uint32_t timeout_ms)
     return so_err;
 }
 
-/** @brief Connects a blocking socket to `addr`: the fd, or -1 with `*err_no` set. */
+/**
+ * @brief Connects a blocking socket to `addr`, with the connect waited for up to `timeout_ms`; sets the socket options.
+ * @param addr       The address to connect to.
+ * @param timeout_ms The longest wait for the connect [ms].
+ * @param[out] err_no Receives 0 on success, else the errno of the failed step.
+ * @return The socket, or -1 with `*err_no` set.
+ */
 static int connect_addr(const struct addrinfo *addr, uint32_t timeout_ms, int *err_no)
 {
     int fd = socket(addr->ai_family, addr->ai_socktype, addr->ai_protocol);

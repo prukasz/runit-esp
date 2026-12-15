@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble_id.h
+ * @brief The module ID of the BLE subsystem (MODULE_ID_BLE), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

@@ -1,19 +1,19 @@
+/**
+ * @file provider_mqtt.h
+ * @brief The CREATE config of provider_mqtt (provider_mqtt.md) and the frame of its own ops: the only things the driver
+ * publishes. Whoever makes an MQTT provider (app/runit) fills the cfg; the driver is reached through the registry,
+ * never called.
+ */
 #pragma once
 
 #include <stdint.h>
 
 #include "sys_data_provider_driver.h"
 
-/**
- * @file provider_mqtt.h
- * @brief The CREATE config of provider_mqtt (PROVIDER_MQTT.MD) and the frame of its own ops: the only things the driver
- * publishes. Whoever makes an MQTT provider (app/runit) fills the cfg; the driver is reached through the registry,
- * never called.
- */
-
 /** @brief The most bytes of a topic, its NUL included (sys_mqtt_link's). */
 #define PROVIDER_MQTT_TOPIC_MAX 64u
 
+/** @brief Flags of the MQTT provider's CREATE cfg (`flags`). */
 //#ref-defines provider_mqtt_flag @alias MQTT provider flags @prefix PROVIDER_MQTT_
 #define PROVIDER_MQTT_FRAMED (1u << 0)  //@alias Framed @description Carries framed runIT session packets; else raw bytes
 
@@ -28,7 +28,7 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(provider_mqtt_topic_t) == PROVIDER_MQTT_TOPIC_MAX, "provider_mqtt_topic_t wire size");
 
-/** @brief CREATE cfg, 130 B: the topic it publishes on and the one it hears (not both ""). */
+/** @brief CREATE cfg, 130 B: the topic it publishes on and the one it hears; either may be "" (none on that side). */
 typedef struct __attribute__((packed)) {
   provider_mqtt_topic_t pub_topic;  /**< What the port takes is published here; "" = nothing out */
   provider_mqtt_topic_t sub_topic;  /**< What comes in here goes out of the port; "" = nothing in */

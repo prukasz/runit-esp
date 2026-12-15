@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_vreg_id.h
+ * @brief The regulator contract's module ID (MODULE_ID_VREG), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

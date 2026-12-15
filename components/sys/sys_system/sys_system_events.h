@@ -1,3 +1,8 @@
+/**
+ * @file sys_system_events.h
+ * @brief System events (MODULE_ID_SYS, lane SYS): SAFE and SAFE_LEFT.
+ */
+
 #pragma once
 
 #include "sys_event.h"
@@ -7,8 +12,8 @@
 extern "C" {
 #endif
 
-/*
- * Events of the system (module MODULE_ID_SYS, lane SYS).
+/**
+ * @brief Events of the system (module MODULE_ID_SYS, lane SYS).
  *   SAFE - the board enters the safe state (sys_system_enter_safe_state); channel = the reason (sys_safe_reason_e),
  *          source = the device whose error caused it (reason FAULT), else SYS_DEVICE_ID_NONE. Published inline before
  *          the devices are suspended, so a listener stops what writes to them first (the VM stops its program). A

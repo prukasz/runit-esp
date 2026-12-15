@@ -8,10 +8,10 @@
 #include "err_internal.h"
 #include "kconfig/errors.h"
 
-// Filled by the ERR_MODULE_DEFINE constructors before app_main, read-only after
+/** @brief The registered tag tables. Filled by the ERR_MODULE_DEFINE constructors before app_main, read-only after. */
 static struct {
-  const err_module_t* modules[CONFIG_ERRORS_MAX_MODULES];
-  uint32_t module_count;
+  const err_module_t* modules[CONFIG_ERRORS_MAX_MODULES];  /**< The tables, in registration order */
+  uint32_t module_count;                                    /**< How many entries of `modules` are in use */
 } s_tags;
 
 void err__register_module(const err_module_t* module) {

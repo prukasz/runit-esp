@@ -1,3 +1,7 @@
+/**
+ * @file sys_mqtt_router.h
+ * @brief The MQTT router ops (MODULE_ID_MQTT): the STATUS and CONFIG records, their wire layouts and the command table.
+ */
 #pragma once
 
 #include <stdint.h>
@@ -12,7 +16,7 @@ extern "C" {
 /* Ops under the root key MODULE_ID_MQTT = 0x39, packed, little-endian; contract_mqtt.json names them.
  * Never renumber. The router registers itself (ROUTER_MODULE_REGISTER). */
 
-/** @brief STATUS answer (101 B): current MQTT mediator and client session state, and whether it is wanted. */
+/** @brief STATUS answer (101 B): the link's state, the broker, the client session state, and whether it is wanted. */
 typedef struct __attribute__((packed)) {
   uint8_t online;                                  /**< 1 = Wi-Fi + TCP + MQTT session active */
   uint8_t client_state;                            /**< sys_mqtt_client_state_t */

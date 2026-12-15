@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_manager_router.h
+ * @brief The power manager's router: its wire ops under the root key MODULE_ID_PWRM (the table PWRM_OPERATIONS).
+ */
 #pragma once
 
 #include "router_table.h"
@@ -13,8 +17,8 @@ extern "C" {
  * SYS_ACTIONS_ID_POWER_* hold the CONFIG, PSU, BATTERY, MATRIX and PD write frames ([MODULE_ID_PWRM][op][args]).
  *
  * The table, once: X(P, OP_NAME, op code, key_t, value_t, flags) (cmd_table.h). Sides: CONFIG RW, LAYOUT W (from the
- * board's profile), PSU RW, BATTERY RW, RAIL W (from the board's profile), STATUS R, PD RW, MATRIX RW (the value is
- * one row: the frame is 1 + rails of them, target first, then a response per kind). 0x06, 0x0A..0x0D are free.
+ * board's profile), PSU RW, BATTERY RW, RAIL W (from the board's profile), RAIL_REMOVE W, STATUS R, PD RW, MATRIX RW (the
+ * value is one row: the frame is 1 + rails of them, target first, then a response per kind), STOP W. 0x0B and up are free.
  */
 #define PWRM_OPERATIONS(X, P)                                      \
   X(P, OP_CONFIG,      0x01, cmd_none_t, sys_power_manager_cfg_t,  0) \

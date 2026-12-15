@@ -1,3 +1,7 @@
+/**
+ * @file sys_tcp_id.h
+ * @brief The module ID of the TCP client sockets (MODULE_ID_TCP).
+ */
 #pragma once
 
 #include "module_id.h"

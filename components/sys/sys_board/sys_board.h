@@ -1,3 +1,8 @@
+/**
+ * @file sys_board.h
+ * @brief Board profile and boot replay (sys_board.md): manages the board JSON descriptor and queues boot records.
+ */
+
 #pragma once
 
 #include "errors.h"
@@ -7,7 +12,7 @@ extern "C" {
 #endif
 
 /*
- * The board's profile (SYS_BOARD.MD): what the board is, written by the app and run at every boot. Two stored things:
+ * The board's profile (sys_board.md): what the board is, written by the app and run at every boot. Two stored things:
  * the record SYS_ACTIONS_ID_BOARD (sys_actions.h: the frames that create its buses, ports and devices) and a JSON the
  * app reads back (its board descriptor). The firmware runs the record and checks nothing in either: the app does.
  */

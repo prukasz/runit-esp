@@ -1,3 +1,10 @@
+/**
+ * @file sys_watch.h
+ * @brief Watches (sys_watch.md): reads run on this board every period (ADD, REMOVE, LIST of sys_watch_router), their
+ * answers (all, or the changed ones) out of the port WATCH with the peer that added them, and the cached reads of
+ * other boards made of them (sys_watch_read / sys_watch_stale).
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -10,24 +17,20 @@
 extern "C" {
 #endif
 
-/**
- * @file sys_watch.h
- * @brief Watches (SYS_WATCH.MD): reads run on this board every period (ADD, REMOVE, LIST of sys_watch_router), their
- * answers (all, or the changed ones) out of the port WATCH with the peer that added them, and the cached reads of
- * other boards made of them (sys_watch_read / sys_watch_stale).
- */
-
 /* ----------------------------------------------------------------------------
  * Wire format (never renumber): the ADD head, the LIST row, the triggers. Entries go out of the module's port WATCH
  * (DATA_MATRIX_PORT(MODULE, MODULE_ID_WATCH)) as [hdr PUSH, MODULE_ID_WATCH][owner u8][id u8][status u8][data], to
  * every port linked from it: whoever takes them keeps its own by `owner`.
  * ------------------------------------------------------------------------- */
 
+/** @brief Base tick duration (ms) for watch periods and max_silence counters. */
 //#ref-defines watch_tick @alias Watch tick @prefix SYS_WATCH_TICK_
 #define SYS_WATCH_TICK_MS 10u  //@alias Tick @description The unit of a period and of max_silence (ms), the server timer step
 
-#define SYS_WATCH_COPY_MAX ERR_RECORD_MAX  /**< Largest entry the client keeps: an OK answer or an error record. */
-#define SYS_WATCH_READ_MAX 48u  /**< Largest watched read command (bytes), including router key and dir. */
+/** @brief Largest entry the client keeps: an OK answer or an error record. */
+#define SYS_WATCH_COPY_MAX ERR_RECORD_MAX
+/** @brief Largest watched read command (bytes), including router key and dir. */
+#define SYS_WATCH_READ_MAX 48u
 
 /** @brief When a watch runs its read and when its entry goes out. */
 //#ref-enum @alias Watch Trigger
@@ -52,9 +55,9 @@ _Static_assert(_Alignof(sys_watch_head_t) == 1, "sys_watch_head_t must be packed
 
 /** @brief LIST answer row: one per watch on this board. */
 typedef struct __attribute__((packed)) {
-  sys_watch_head_t head;
-  uint8_t owner;     /**< Peer id receiving the watch's entries */
-  uint8_t read_len;  /**< Length of the read command (the command bytes are not sent) */
+  sys_watch_head_t head;  /**< Watch head configuration (id, trigger, period, max_silence) */
+  uint8_t owner;          /**< Peer id receiving the watch's entries */
+  uint8_t read_len;       /**< Length of the read command (the command bytes are not sent) */
 } sys_watch_info_t;
 
 _Static_assert(sizeof(sys_watch_info_t) == 8, "sys_watch_info_t size");
@@ -64,7 +67,7 @@ _Static_assert(sizeof(sys_watch_info_t) == 8, "sys_watch_info_t size");
  * ------------------------------------------------------------------------- */
 
 /**
- * @brief Reads a remote value from the local watch cache (SYS_WATCH.MD "Cached reads"). Never blocks on the wire:
+ * @brief Reads a remote value from the local watch cache (sys_watch.md "Cached reads"). Never blocks on the wire:
  * - First call for `(board, read)` claims a client slot and asynchronously sends WATCH ADD (ON_CHANGE, period
  *   CONFIG_SYS_WATCH_READ_PERIOD_MS, max_silence 2x), returning ERR_WATCH_NO_VALUE.
  * - While ADD is awaiting its OK answer (the first one, or the one sys_watch_stale() sends), or before the first

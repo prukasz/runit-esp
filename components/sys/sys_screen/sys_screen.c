@@ -1,8 +1,8 @@
 /**
- * @file
- * @brief sys_screen: the static table of objects (parallel arrays per ID: the engine's object and its type), the checks
- *        of new, add, remove, set and show, and the engine's call back when an object goes. Everything runs under the
- *        render lock; the engine is reached only through sys_screen_driver.
+ * @file sys_screen.c
+ * @brief sys_screen: the static table of objects (parallel arrays per ID: the engine's object and its type),
+ *        the checks of add, remove, set and show, and the engine's callback when an object is deleted.
+ *        Everything runs under the render lock; the engine is reached only through sys_screen_driver.
  */
 #include <stdbool.h>
 
@@ -18,11 +18,15 @@ ERR_MODULE_DEFINE(MODULE_ID_SCREEN, ERR_SYS_SCREEN_MAP)
 
 /** @brief The table (ID n is index n - 1): the engine's object (NULL: free) and its sys_screen_type_e */
 static U_PSRAM_BSS void *s_objs[CONFIG_SYS_SCREEN_OBJECTS_MAX];
+/** @brief The type of each table slot (sys_screen_type_e), valid while the slot holds an object */
 static uint8_t s_types[CONFIG_SYS_SCREEN_OBJECTS_MAX];
 /** @brief The screen on the display (SYS_SCREEN_ID_NONE: the display's own blank one) */
 static uint8_t s_shown;
 
-/** @brief Releases the render lock taken by RENDER_GUARD when the guard leaves its scope */
+/**
+ * @brief Releases the render lock taken by RENDER_GUARD when the guard leaves its scope.
+ * @param[in] taken Unused
+ */
 static void render_guard_release(bool *taken)
 {
     (void)taken;
@@ -98,7 +102,7 @@ static err_h on_render_reset(const sys_event_t *event, void *ctx)
     return NULL;
 }
 
-/** @brief Before app_main: the listener of the render adapter's reset */
+/** @brief Runs before app_main: subscribes on_render_reset to the render adapter's RESET event */
 __attribute__((constructor)) static void sys_screen_start(void)
 {
     uint16_t handle = 0u;

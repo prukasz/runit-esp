@@ -1,3 +1,9 @@
+/**
+ * @file sys_actions.c
+ * @brief Stored command records (sys_actions.h): NVS-backed command images, draft upload state, framing validation,
+ * replay and onboard actions.
+ */
+
 #include "sys_actions.h"
 
 #include <stdio.h>
@@ -13,44 +19,66 @@
 #include "sys_system_router.h"
 #include "utils.h"
 
+/** @brief NVS namespace and binary image framing sizes. */
 #define NAMESPACE "actions"
-#define KEY_LEN   10u  // "a" + 8 hex digits + NUL
-#define LEN_BYTES 2u   // [u16 len] in front of every frame
-#define VER_BYTES 2u   // [u16 SYS_ACTIONS_FIRMWARE_VERSION] in front of every stored image
+#define KEY_LEN   10u  /**< "a" + 8 hex digits + NUL */
+#define LEN_BYTES 2u   /**< [u16 len] in front of every frame */
+#define VER_BYTES 2u   /**< [u16 SYS_ACTIONS_FIRMWARE_VERSION] in front of every stored image */
 
 ERR_MODULE_DEFINE(MODULE_ID_ACTIONS, ERR_SYS_ACTIONS_MAP)
 
-/* The one record being written, on the heap while it is; NULL `image`: none. Its owner is the peer that began it
-   (cmd_req_t.src): only it writes, commits or aborts it, and a BEGIN from anyone replaces it, so a draft whose link
-   ended (BLE, UART, Wi-Fi) never blocks the next write. */
+/**
+ * @brief The one record being written, on the heap while it is; NULL `image` means none.
+ *
+ * Its owner is the peer that began it (`cmd_req_t.src`): only it writes, commits or aborts it, and a BEGIN from anyone
+ * replaces it, so a draft whose link ended (BLE, UART, Wi-Fi) never blocks the next write.
+ */
 typedef struct {
-  uint8_t* image;
-  uint32_t id;
-  uint16_t len;   // image bytes so far
-  uint16_t want;  // the announced image length
-  uint8_t owner;  // cmd_req_t.src of its BEGIN
+  uint8_t* image;  /**< Heap buffer for the draft image, or NULL when closed */
+  uint32_t id;     /**< Target record ID */
+  uint16_t len;    /**< Bytes received so far */
+  uint16_t want;   /**< Announced total image length */
+  uint8_t owner;   /**< cmd_req_t.src of its BEGIN */
 } draft_t;
 
-U_MUTEX_DEFINE(sys_actions_mutex);  // s_draft: both router tasks
+/** @brief Mutex protecting s_draft across both router tasks. */
+U_MUTEX_DEFINE(sys_actions_mutex);
 
+/** @brief Active upload draft (guarded by sys_actions_mutex). */
 static draft_t s_draft;
+/** @brief Open NVS namespace handle for stored records. */
 static nvs_store_ns_t s_nvs;
-static __thread uint8_t s_depth;  // RUN nesting, per router task
+/** @brief Current RUN nesting depth, per router task. */
+static __thread uint8_t s_depth;
 
 /* ----------------------------------------------------------------------------
  * IDs, images, NVS
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Validates that a record ID is not SYS_ACTIONS_ID_NONE.
+ * @param[in] id Record ID to check.
+ * @return NULL when valid, or ERR_ACTION_BAD_ID.
+ */
 static err_h check_id(uint32_t id) {
   ERR_CHECK(id != SYS_ACTIONS_ID_NONE, ERR_ACTION_BAD_ID);
   return NULL;
 }
 
+/**
+ * @brief Formats the NVS key for a record ID (`"a" + 8 hex digits + NUL`).
+ * @param[in]  id  Record ID.
+ * @param[out] key Output buffer of KEY_LEN bytes.
+ */
 static void key_of(uint32_t id, char key[KEY_LEN]) {
   snprintf(key, KEY_LEN, "a%08lx", (unsigned long)id);
 }
 
-// The ID of an NVS key written by key_of; 0 for any other key.
+/**
+ * @brief Parses a record ID from an NVS key written by key_of().
+ * @param[in] key NVS key string.
+ * @return The parsed record ID, or SYS_ACTIONS_ID_NONE for any other key.
+ */
 static uint32_t id_of(const char* key) {
   if (key[0] != 'a' || strlen(key) != KEY_LEN - 1) {
     return SYS_ACTIONS_ID_NONE;
@@ -67,8 +95,13 @@ static uint32_t id_of(const char* key) {
   return id;
 }
 
-/* Walks an image's framing: the number of frames, or ERR_ACTION_BAD_FRAME at
- * the first frame that is empty, longer than a command or runs past the end. */
+/**
+ * @brief Walks an image's framing and counts its frames.
+ * @param[in]  img   Image bytes.
+ * @param[in]  len   Image length in bytes.
+ * @param[out] count Number of frames found.
+ * @return NULL when framing is valid, or ERR_ACTION_BAD_FRAME at the first malformed frame.
+ */
 static err_h frames_check(const uint8_t* img, uint32_t len, uint16_t* count) {
   uint32_t pos = 0;
   uint16_t n = 0;
@@ -86,7 +119,13 @@ static err_h frames_check(const uint8_t* img, uint32_t len, uint16_t* count) {
   return NULL;
 }
 
-// Stores the image behind the version of the firmware that stores it.
+/**
+ * @brief Stores an image in NVS prefixed by SYS_ACTIONS_FIRMWARE_VERSION.
+ * @param[in] id    Record ID.
+ * @param[in] image Image bytes.
+ * @param[in] len   Image length in bytes.
+ * @return NULL on success, ERR_NO_MEM, or NVS store error.
+ */
 static err_h store(uint32_t id, const uint8_t* image, uint32_t len) {
   uint8_t* blob = malloc(VER_BYTES + len);
   ERR_CHECK(blob != NULL, ERR_NO_MEM, .size = VER_BYTES + len);
@@ -100,7 +139,12 @@ static err_h store(uint32_t id, const uint8_t* image, uint32_t len) {
   return err;
 }
 
-// The store's "not found" as the record's.
+/**
+ * @brief Translates ERR_NVS_NOT_FOUND into ERR_ACTION_NOT_FOUND for record `id`.
+ * @param[in] err Error returned by NVS (may be NULL).
+ * @param[in] id  Record ID for error context.
+ * @return NULL, ERR_ACTION_NOT_FOUND, or the original error.
+ */
 static err_h not_found_is(err_h err, uint32_t id) {
   if (err != NULL && err_tag(err) == ERR_NVS_NOT_FOUND) {
     err_free(err);
@@ -109,9 +153,15 @@ static err_h not_found_is(err_h err, uint32_t id) {
   return err;
 }
 
-/* Reads a stored image into a new buffer with `extra` bytes after it (the caller frees it). ERR_ACTION_NOT_FOUND when
- * there is none. `runnable`: it is to be run or copied, so one stored by another firmware version, whose frames may name
- * other ops, is ERR_ACTION_FIRMWARE; reading and its INFO take it as it is. */
+/**
+ * @brief Reads a stored image into a heap buffer with `extra` trailing scratch bytes (caller frees `*out`).
+ * @param[in]  id       Record ID.
+ * @param[in]  extra    Extra bytes allocated past the image (e.g., CMD_DATA_MAX for replay scratch).
+ * @param[in]  runnable true when the image will be run or copied (enforces SYS_ACTIONS_FIRMWARE_VERSION).
+ * @param[out] out      Allocated image buffer (version header stripped).
+ * @param[out] len      Image length in bytes.
+ * @return NULL on success, ERR_ACTION_NOT_FOUND, ERR_ACTION_FIRMWARE, ERR_ACTION_BAD_FRAME, or ERR_NO_MEM.
+ */
 static err_h load(uint32_t id, uint32_t extra, bool runnable, uint8_t** out, uint32_t* len) {
   ERR_TRY(check_id(id));
   char key[KEY_LEN];
@@ -137,7 +187,16 @@ static err_h load(uint32_t id, uint32_t extra, bool runnable, uint8_t** out, uin
   return NULL;
 }
 
-// load() plus the framing check: the frame count of a usable image. Frees the blob on a failure.
+/**
+ * @brief Calls load() and validates frame boundaries, freeing `*blob` on failure.
+ * @param[in]  id       Record ID.
+ * @param[in]  extra    Extra trailing bytes to allocate.
+ * @param[in]  runnable true to require matching SYS_ACTIONS_FIRMWARE_VERSION.
+ * @param[out] blob     Allocated image buffer.
+ * @param[out] len      Image length in bytes.
+ * @param[out] count    Number of frames in the image.
+ * @return NULL on success, or load/framing error.
+ */
 static err_h load_checked(uint32_t id, uint32_t extra, bool runnable, uint8_t** blob, uint32_t* len, uint16_t* count) {
   ERR_TRY(load(id, extra, runnable, blob, len));
   err_h err = frames_check(*blob, *len, count);
@@ -147,22 +206,27 @@ static err_h load_checked(uint32_t id, uint32_t extra, bool runnable, uint8_t** 
   return err;
 }
 
-/* The onboard actions' images: [u16 len LE][keys + payload] per frame. A device-router write
- * [MODULE_ID_SYS_DEVICE][dir][SYS_DEVICE_ID_NONE][op u16] is the op for every device (sys_device_router.h); a sys write
- * [MODULE_ID_SYS][dir][code] restarts the board. They match the sweep ops of sys_device and SYS_OP_RESTART. */
+/**
+ * @brief Onboard action image builders: `[u16 len LE][keys + payload]` per frame.
+ *
+ * A device-router write `[MODULE_ID_SYS_DEVICE][dir][SYS_DEVICE_ID_NONE][op u16]` sweeps all devices
+ * (sys_device_router.h); a sys write `[MODULE_ID_SYS][dir][code]` restarts the board.
+ */
 #define U16(v)          (uint8_t)(v), (uint8_t)((v) >> 8)
 #define SWEEP_FRAME(op) 5, 0, MODULE_ID_SYS_DEVICE, CMD_DIR_WRITE, SYS_DEVICE_ID_NONE, U16(op)
 #define SYS_FRAME(op)   3, 0, MODULE_ID_SYS, CMD_DIR_WRITE, (uint8_t)(op)
 
+/** @brief Prebuilt onboard action frames written into NVS at boot. */
 static const uint8_t k_resume_all[] = {SWEEP_FRAME(CONTRACT_SYS_DEVICE_OP_RESUME)};
 static const uint8_t k_suspend_all[] = {SWEEP_FRAME(CONTRACT_SYS_DEVICE_OP_SUSPEND)};
 static const uint8_t k_reset_all[] = {SWEEP_FRAME(CONTRACT_SYS_DEVICE_OP_RESET)};
 static const uint8_t k_hard_reset[] = {SYS_FRAME(SYS_OP_RESTART)};
 
+/** @brief Table of built-in onboard actions installed by sys_actions_init(). */
 static const struct {
-  uint32_t id;
-  const uint8_t* image;
-  uint16_t len;
+  uint32_t id;          /**< SYS_ACTIONS_ONBOARD_* ID */
+  const uint8_t* image; /**< Prebuilt command image */
+  uint16_t len;         /**< Image size in bytes */
 } k_onboard[] = {
     {SYS_ACTIONS_ONBOARD_RESUME, k_resume_all, sizeof(k_resume_all)},
     {SYS_ACTIONS_ONBOARD_SUSPEND, k_suspend_all, sizeof(k_suspend_all)},
@@ -182,8 +246,15 @@ err_h sys_actions_init(void) {
  * Run
  * ------------------------------------------------------------------------- */
 
-// Routes every frame of a checked image; answers go to `scratch` (CMD_DATA_MAX) and are dropped. Stops at
-// the first failure, or with `keep_going` runs them all, reports the later failures and returns the first.
+/**
+ * @brief Routes every frame of a checked image; answers go to `scratch` (CMD_DATA_MAX) and are dropped.
+ * @param[in]  id         Record ID for error wrapping.
+ * @param[in]  img        Image bytes.
+ * @param[in]  count      Frame count.
+ * @param[out] scratch    Reply scratch buffer of CMD_DATA_MAX bytes.
+ * @param[in]  keep_going false: stop at the first failure; true: run all frames, report later ones, return first.
+ * @return NULL when all frames succeed, or the first failing frame wrapped in ERR_ACTION_STEP.
+ */
 static err_h replay(uint32_t id, const uint8_t* img, uint16_t count, uint8_t* scratch, bool keep_going) {
   err_h first = NULL;
   uint32_t pos = 0;
@@ -235,24 +306,35 @@ err_h sys_actions_request(uint32_t id, bool urgent) {
  * Writing a record
  * ------------------------------------------------------------------------- */
 
-// Who calls: the command's sender on a router task, else the board itself.
+/**
+ * @brief Identifies the caller: the command's sender on a router task, or CMD_SRC_SELF otherwise.
+ * @return Sender ID.
+ */
 static uint8_t caller(void) {
   const cmd_req_t* origin = router_origin();
   return origin != NULL ? origin->src : CMD_SRC_SELF;
 }
 
-// Lock held.
+/** @brief Frees and zeroes the active draft (caller holds sys_actions_mutex). */
 static void draft_close(void) {
   free(s_draft.image);
   s_draft = (draft_t){0};
 }
 
-// Lock held. Whether the caller's draft is open.
+/**
+ * @brief Checks whether the active draft belongs to the current caller (caller holds sys_actions_mutex).
+ * @return true if an open draft is owned by caller().
+ */
 static bool draft_mine(void) {
   return s_draft.image != NULL && s_draft.owner == caller();
 }
 
-// Lock held. Replaces any open draft.
+/**
+ * @brief Replaces any open draft with a new heap buffer owned by caller() (caller holds sys_actions_mutex).
+ * @param[in] id  Target record ID.
+ * @param[in] len Expected image length in bytes.
+ * @return NULL on success, or ERR_NO_MEM.
+ */
 static err_h draft_open(uint32_t id, uint16_t len) {
   draft_close();
   uint8_t* image = malloc(len);
@@ -269,7 +351,13 @@ err_h sys_actions_record_begin(uint32_t id, uint16_t len) {
   return draft_open(id, len);
 }
 
-// Lock held.
+/**
+ * @brief Appends bytes to the caller's open draft at sequential `offset` (caller holds sys_actions_mutex).
+ * @param[in] offset Must equal s_draft.len.
+ * @param[in] data   Chunk bytes.
+ * @param[in] len    Chunk length in bytes.
+ * @return NULL on success, ERR_ACTION_NO_DRAFT, ERR_BAD_OFFSET, or ERR_ACTION_TOO_BIG.
+ */
 static err_h draft_write(uint16_t offset, const uint8_t* data, uint16_t len) {
   ERR_CHECK(draft_mine(), ERR_ACTION_NO_DRAFT);
   ERR_CHECK(offset == s_draft.len, ERR_BAD_OFFSET, .got = offset, .want = s_draft.len);
@@ -286,7 +374,11 @@ err_h sys_actions_record_write(uint16_t offset, const uint8_t* data, uint16_t le
   return draft_write(offset, data, len);
 }
 
-// Lock held, a draft open.
+/**
+ * @brief Verifies completeness, CRC-32 and framing of the open draft, then stores it (caller holds sys_actions_mutex).
+ * @param[in] crc32 Expected CRC-32 of the complete image.
+ * @return NULL on success, or validation/store error.
+ */
 static err_h draft_store(uint32_t crc32) {
   ERR_CHECK(s_draft.len == s_draft.want, ERR_ACTION_INCOMPLETE, .got = s_draft.len, .want = s_draft.want);
   uint32_t crc = crc32_ieee(0, s_draft.image, s_draft.len);
@@ -315,7 +407,13 @@ void sys_actions_abort(void) {
  * Stored records
  * ------------------------------------------------------------------------- */
 
-// True when `id` is stored with exactly this image, by this firmware version.
+/**
+ * @brief Checks whether `id` is already stored with the exact same bytes for the current firmware version.
+ * @param[in] id    Record ID.
+ * @param[in] image Image bytes to compare.
+ * @param[in] size  Length of `image` in bytes.
+ * @return true if identical bytes are already stored.
+ */
 static bool stored_equal(uint32_t id, const uint8_t* image, size_t size) {
   uint8_t* old;
   uint32_t have;
@@ -421,7 +519,13 @@ err_h sys_actions_remove_all(void) {
   return err;
 }
 
-// Keeps the `cap` smallest IDs seen so far, ascending.
+/**
+ * @brief Inserts `id` into the sorted `ids` buffer, keeping the `cap` smallest IDs seen so far in ascending order.
+ * @param[in,out] ids   Sorted array of up to `cap` IDs.
+ * @param[in]     cap   Capacity of `ids`.
+ * @param[in,out] count Current number of entries in `ids`.
+ * @param[in]     id    Candidate record ID.
+ */
 static void keep_smallest(uint32_t* ids, uint16_t cap, uint16_t* count, uint32_t id) {
   uint16_t at;
   if (*count < cap) {
@@ -440,15 +544,20 @@ static void keep_smallest(uint32_t* ids, uint16_t cap, uint16_t* count, uint32_t
   }
 }
 
-// What sys_actions_list gathers while it walks the keys.
+/** @brief Accumulator state passed through nvs_store_keys() by sys_actions_list(). */
 typedef struct {
-  uint32_t start;
-  uint32_t* ids;
-  uint16_t cap;
-  uint16_t* count;
-  uint16_t all;
+  uint32_t start;   /**< Minimum record ID to include */
+  uint32_t* ids;    /**< Output array of smallest matching IDs */
+  uint16_t cap;     /**< Capacity of ids */
+  uint16_t* count;  /**< Number of IDs written to ids */
+  uint16_t all;     /**< Total count of valid action keys seen */
 } list_t;
 
+/**
+ * @brief nvs_store_keys() callback: counts stored records and tracks the smallest IDs >= start.
+ * @param[in]     key NVS key string.
+ * @param[in,out] ctx Pointer to list_t.
+ */
 static void on_key(const char* key, void* ctx) {
   list_t* l = ctx;
   const uint32_t id = id_of(key);

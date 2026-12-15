@@ -1,3 +1,8 @@
+/**
+ * @file crc_esp.c
+ * @brief The board's CRC on ESP-IDF (crc.h): the chip ROM's little-endian CRC-32 (esp_rom_crc32_le).
+ */
+
 #include "crc.h"
 
 #include "esp_rom_crc.h"

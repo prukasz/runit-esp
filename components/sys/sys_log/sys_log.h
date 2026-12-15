@@ -1,3 +1,16 @@
+/**
+ * @file sys_log.h
+ * @brief Log output control (sys_log.md): what ESP_LOG prints, whether also to the console, and whether a reported
+ * error chain is also printed. Three options, applied at boot from the defaults and changed with CONFIG.
+ *   level          how much is printed: 0 blocks every ESP_LOG line, up to CONFIG_LOG_MAXIMUM_LEVEL;
+ *   mirror_serial  1: lines also go to the console (UART / USB-Serial-JTAG), around the data matrix,
+ *                  0: not to the console (a line still goes out of LOGS);
+ *   trace_errors   1: a reported error chain is also printed as log lines,
+ *                  0: not printed (its record is still kept and sent out of ERRORS).
+ * Whether lines and records leave the board is their ports' links: a line is not even formatted while LOGS has none.
+ * The session's binary frames on the console and the error records don't go through ESP_LOG, so no setting here can
+ * silence them.
+ */
 #pragma once
 
 #include "cmd.h"
@@ -10,20 +23,7 @@
 extern "C" {
 #endif
 
-/**
- * @brief Log output control (SYS_LOG.MD): what ESP_LOG prints, whether also to the console, and whether a reported
- * error chain is also printed. Three options, applied at boot from the defaults and changed with CONFIG.
- *   level          how much is printed: 0 blocks every ESP_LOG line, up to CONFIG_LOG_MAXIMUM_LEVEL;
- *   mirror_serial  1: lines also go to the console (UART / USB-Serial-JTAG), around the data matrix,
- *                  0: not to the console (a line still goes out of LOGS);
- *   trace_errors   1: a reported error chain is also printed as log lines,
- *                  0: not printed (its record is still kept and sent out of ERRORS).
- * Whether lines and records leave the board is their ports' links: a line is not even formatted while LOGS has none.
- * The session's binary frames on the console and the error records don't go through ESP_LOG, so no setting here can
- * silence them.
- */
-
-/* The module's two ports of the data matrix (SYS_LOG.MD "Ports"), each packet [hdr PUSH, key][data]:
+/* The module's two ports of the data matrix (sys_log.md), each packet [hdr PUSH, key][data]:
      LOGS    DATA_MATRIX_PORT(MODULE, MODULE_ID_LOG): the log lines as text, out only;
      ERRORS  DATA_MATRIX_PORT(MODULE, MODULE_ID_ERRORS): this board's error records out (urgent), other boards' in,
              passed on to every port linked from it but the one they came from.
@@ -43,7 +43,8 @@ MUST_USE err_h sys_log_init(void);
 /**
  * @brief Applies the options at once (not stored: the app saves the CONFIG write frame as a record).
  * @param[in] cfg The three options
- * @return ERR_RANGE{level, max}, ERR_BAD_ARG for a flag other than 0 / 1 (nothing changes)
+ * @return ERR_RANGE for a level above CONFIG_LOG_MAXIMUM_LEVEL, ERR_BAD_ARG for a NULL `cfg` or a flag other than 0 / 1
+ *         (nothing changes)
  */
 MUST_USE err_h sys_log_set(const sys_log_cfg_t* cfg);
 

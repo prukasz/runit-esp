@@ -1,7 +1,9 @@
-/*
- * ESP I2C controller as a bus device, type 0x004C: the I2C contract on the ESP-IDF i2c_master driver. One device
- * per controller (port 0 or 1), on two pins of the ESP itself: the controller reaches its pads through the GPIO
- * matrix, and a pin's index is its GPIO. Portable across ESP32 and ESP32-S3 via SOC_I2C_NUM. The whole device is
+/**
+ * @file device_esp_i2c.c
+ * @brief The ESP I2C controller as a bus device, type 0x004C: the I2C contract on the ESP-IDF i2c_master driver.
+ *
+ * One device per controller (port 0 or 1), on two pins of the ESP itself: the controller reaches its pads through the
+ * GPIO matrix, and a pin's index is its GPIO. Portable across ESP32 and ESP32-S3 via SOC_I2C_NUM. The whole device is
  * this file: nothing includes it, the chips reach it by its ID and the I2C contract's ops (sys_i2c_contract.h).
  */
 #include <string.h>
@@ -23,6 +25,7 @@ typedef struct __attribute__((packed)) {
   uint8_t pullup;    /**< 1: internal pull-ups on */
 } esp_i2c_cfg_t;
 
+/** @brief The controller: its pins, its bus and the chips attached on it (the SYS_DEVICE_CTX). */
 typedef struct {
   uint8_t id;
   sys_io_claim_t sda;
@@ -35,8 +38,14 @@ typedef struct {
 
 #define SYS_DEVICE_CTX esp_i2c_t
 
-/* The driver returns ESP_ERR_INVALID_RESPONSE when a transfer did not finish (NACK or SCL timeout) and
- * ESP_ERR_TIMEOUT when the bus lock was not free in time. */
+/**
+ * @brief Maps an ESP-IDF transfer result to the contract's error. An invalid response (NACK or SCL timeout) is
+ * ERR_I2C_NO_ACK; a timeout (the bus lock was not free in time) is ERR_I2C_BUS_BUSY.
+ * @param c The controller.
+ * @param addr The 7-bit address of the transfer.
+ * @param rc The driver's result.
+ * @return NULL, or the error.
+ */
 static err_h xfer_error(const esp_i2c_t* c, uint8_t addr, esp_err_t rc) {
   switch (rc) {
     case ESP_OK:
@@ -50,9 +59,15 @@ static err_h xfer_error(const esp_i2c_t* c, uint8_t addr, esp_err_t rc) {
   }
 }
 
-/* ERR_I2C_DEV_NOT_FOUND when nothing acks, ERR_I2C_BUS_STUCK when the bus timed out. An ack counts only twice in a row:
- * the driver's probe now and then reports one before its address is on the wire (about one address in a hundred, after
- * a NACK), and a scan of an empty bus would find chips. */
+/**
+ * @brief Probes an address: whether a chip acks it. An ack counts only when a second probe acks too: the driver's probe
+ * now and then reports one before its address is on the wire (about one address in a hundred, after a NACK), and a
+ * scan of an empty bus would find chips.
+ * @param c The controller.
+ * @param addr The 7-bit address.
+ * @return NULL when it acks, ERR_I2C_DEV_NOT_FOUND when nothing acks, ERR_I2C_BUS_STUCK when the bus timed out, or the
+ * driver's error.
+ */
 static err_h probe(const esp_i2c_t* c, uint8_t addr) {
   esp_err_t rc = i2c_master_probe(c->bus, addr, CONFIG_ESP_I2C_PROBE_TIMEOUT_MS);
   if (rc == ESP_OK) {
@@ -70,6 +85,12 @@ static err_h probe(const esp_i2c_t* c, uint8_t addr) {
   }
 }
 
+/**
+ * @brief Removes the chip attached on an address, if any.
+ * @param c The controller.
+ * @param addr The 7-bit address.
+ * @return NULL, or ERR_I2C_DEV_REMOVE with the ESP error.
+ */
 static err_h detach(esp_i2c_t* c, uint8_t addr) {
   if (c->dev[addr] == NULL) {
     return NULL;
@@ -79,8 +100,15 @@ static err_h detach(esp_i2c_t* c, uint8_t addr) {
   return rc == ESP_OK ? NULL : ERR_WRAP(ERR_ESP(rc), ERR_I2C_DEV_REMOVE, .bus = c->id, .addr = addr);
 }
 
-/* Claimed for the caller of the op and probed, then added to the driver with the chip's own clock. The owner is the
- * device whose op called (a chip's create(); SYS_DEVICE_ID_NONE for RAW from a command). */
+/**
+ * @brief Attaches a chip on an address: probes it, adds it to the driver with the chip's own clock, and records the
+ * caller as its owner. The owner is the device whose op called (a chip's create(); SYS_DEVICE_ID_NONE for RAW from a
+ * command).
+ * @param c The controller.
+ * @param addr The 7-bit address.
+ * @param speed_Hz The chip's clock, in Hz.
+ * @return NULL, or ERR_I2C_BAD_DEV_CFG, ERR_I2C_ADDR_TAKEN, the probe error, or ERR_I2C_DEV_ADD.
+ */
 static err_h attach(esp_i2c_t* c, uint8_t addr, uint32_t speed_Hz) {
   ERR_CHECK(addr <= SYS_I2C_ADDR_MAX && speed_Hz > 0, ERR_I2C_BAD_DEV_CFG, .bus = c->id, .addr = addr);
   ERR_CHECK(c->dev[addr] == NULL, ERR_I2C_ADDR_TAKEN, .bus = c->id, .addr = addr, .owner = c->owner[addr]);
@@ -99,7 +127,13 @@ static err_h attach(esp_i2c_t* c, uint8_t addr, uint32_t speed_Hz) {
   return NULL;
 }
 
-// DETACH and XFER are the owner's: the device that attached the address. An address not attached has no owner.
+/**
+ * @brief Checks that the caller may use an address (DETACH, XFER): the device that attached it. An address that is not
+ * attached has no owner, so the check passes for it.
+ * @param c The controller.
+ * @param addr The 7-bit address.
+ * @return NULL, ERR_I2C_BAD_DEV_CFG for an address out of range, or ERR_I2C_NOT_OWNER.
+ */
 static err_h check_owner(const esp_i2c_t* c, uint8_t addr) {
   ERR_CHECK(addr <= SYS_I2C_ADDR_MAX, ERR_I2C_BAD_DEV_CFG, .bus = c->id, .addr = addr);
   ERR_CHECK(c->dev[addr] == NULL || c->owner[addr] == sys_device_caller(), ERR_I2C_NOT_OWNER, .bus = c->id,
@@ -107,7 +141,13 @@ static err_h check_owner(const esp_i2c_t* c, uint8_t addr) {
   return NULL;
 }
 
-// One transfer to an attached address, by the buffers that are set (i2c_xfer_t).
+/**
+ * @brief One transfer to an attached address. Its kind follows the buffers that are set (i2c_xfer_t): write, write then
+ * read, read, or two write buffers as one transfer.
+ * @param c The controller.
+ * @param x The transfer.
+ * @return NULL, ERR_I2C_DEV_NOT_ADDED when the address has no chip, ERR_BAD_ARG for no buffers, or a transfer error.
+ */
 static err_h xfer(const esp_i2c_t* c, const i2c_xfer_t* x) {
   ERR_CHECK(x->addr <= SYS_I2C_ADDR_MAX && c->dev[x->addr] != NULL, ERR_I2C_DEV_NOT_ADDED, .bus = c->id,
             .addr = x->addr);
@@ -133,8 +173,13 @@ static err_h xfer(const esp_i2c_t* c, const i2c_xfer_t* x) {
   return xfer_error(c, x->addr, rc);
 }
 
-/* RAW: the address attached for one transfer, then let go; the transfer's error wins over the detach's. Attach fails
- * on an address a chip has (ERR_I2C_ADDR_TAKEN): RAW never reaches a chip a driver owns. */
+/**
+ * @brief A RAW transfer: attaches the address for this one transfer, then lets it go. The transfer's error wins over
+ * the detach's. Attach fails on an address a chip has (ERR_I2C_ADDR_TAKEN): RAW never reaches a chip a driver owns.
+ * @param c The controller.
+ * @param x The transfer.
+ * @return NULL, or the first error.
+ */
 static err_h raw(esp_i2c_t* c, const i2c_xfer_t* x) {
   ERR_TRY(attach(c, x->addr, SYS_I2C_RAW_SPEED_HZ));
   err_h err = xfer(c, x);
@@ -148,36 +193,48 @@ static err_h raw(esp_i2c_t* c, const i2c_xfer_t* x) {
 
 /* ---- I2C contract ---- */
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_ATTACH (write, ALWAYS | LOCAL)
- * Registers a slave address on the bus controller for the calling device.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_ATTACH (write, ALWAYS | LOCAL): registers a slave address on the bus controller for the calling
+ * device.
+ * @param c The controller.
+ * @param args The address and the clock.
+ * @return NULL, or the error of attach().
+ */
 OP_DECLARE_WRITE(CONTRACT_I2C, OP_ATTACH) {
   return attach(c, args->addr, args->speed_Hz);
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_DETACH (write, ALWAYS | LOCAL)
- * Removes a previously attached slave address owned by the caller.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_DETACH (write, ALWAYS | LOCAL): removes a previously attached slave address owned by the caller.
+ * @param c The controller.
+ * @param args The address.
+ * @return NULL, or the ownership error or the error of detach().
+ */
 OP_DECLARE_WRITE(CONTRACT_I2C, OP_DETACH) {
   ERR_TRY(check_owner(c, args->addr));
   return detach(c, args->addr);
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_XFER (write, ALWAYS | LOCAL)
- * Executes an I2C transfer to an attached slave address owned by the caller.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_XFER (write, ALWAYS | LOCAL): executes an I2C transfer to an attached slave address owned by the
+ * caller.
+ * @param c The controller.
+ * @param args The transfer.
+ * @return NULL, or the ownership error or the transfer error.
+ */
 OP_DECLARE_WRITE(CONTRACT_I2C, OP_XFER) {
   ERR_TRY(check_owner(c, args->addr));
   return xfer(c, args);
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_RAW (read)
- * Direct register read (any address); answers with mirror head + bytes read.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_RAW (read): a direct register read at any address. The reply is the head (address and register)
+ * followed by the bytes read.
+ * @param c The controller.
+ * @param args The address, the register and the length to read.
+ * @param out The reply buffer.
+ * @return NULL, ERR_BAD_ARG for a zero length, ERR_CMD_OUT_FULL when the reply does not fit, or a transfer error.
+ */
 OP_DECLARE_READ(CONTRACT_I2C, OP_RAW) {
   const i2c_raw_t head = {.addr = args->addr, .reg = args->reg};
   const uint32_t need = sizeof(head) + args->len;
@@ -190,20 +247,26 @@ OP_DECLARE_READ(CONTRACT_I2C, OP_RAW) {
   return NULL;
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_RAW (write tail)
- * Direct register write (any address); requires at least 1 byte of tail data.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_RAW (write, tail): a direct register write at any address. It needs at least 1 byte of tail data.
+ * @param c The controller.
+ * @param args The address and the register.
+ * @param tail The data to write, after the head.
+ * @param tail_len The length of `tail`.
+ * @return NULL, ERR_CMD_BAD_LEN for no tail data, or the error of raw().
+ */
 OP_DECLARE_WRITE_TAIL(CONTRACT_I2C, OP_RAW) {
   ERR_CHECK(tail_len > 0, ERR_CMD_BAD_LEN, .got = (uint16_t)sizeof(*args), .need = (uint16_t)(sizeof(*args) + 1));
   const i2c_xfer_t x = {.addr = args->addr, .w1 = &args->reg, .n1 = 1, .w2 = tail, .n2 = tail_len};
   return raw(c, &x);
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_PROBE (read)
- * Checks whether a target I2C address ACKs on the bus.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_PROBE (read): checks whether a target I2C address acks on the bus.
+ * @param c The controller.
+ * @param args The address.
+ * @return CMD_REPLY with 1 when it acks, 0 when not; or the range or bus error.
+ */
 OP_DECLARE_READ(CONTRACT_I2C, OP_PROBE) {
   ERR_CHECK(args->addr <= SYS_I2C_ADDR_MAX, ERR_I2C_BAD_DEV_CFG, .bus = c->id, .addr = args->addr);
   err_h err = probe(c, args->addr);
@@ -212,11 +275,13 @@ OP_DECLARE_READ(CONTRACT_I2C, OP_PROBE) {
   return CMD_REPLY(CONTRACT_I2C, OP_PROBE, !absent);
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_SCAN (read, NOLOCK)
- * Scans addresses 0x08..0x77 without the device lock so chip transfers
- * interleave between probes; removes wait until in-flight scans finish.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_SCAN (read, NOLOCK): scans addresses 0x08..0x77 without the device lock, so chip transfers
+ * interleave between probes. Removes wait until in-flight scans finish.
+ * @param c The controller.
+ * @param out The reply buffer.
+ * @return CMD_REPLY with the bitmap of the addresses that ack, or a stuck-bus or driver error.
+ */
 OP_DECLARE_READ(CONTRACT_I2C, OP_SCAN) {
   i2c_scan_t res = {{0}};
   for (uint8_t addr = SYS_I2C_SCAN_ADDR_FIRST; addr <= SYS_I2C_SCAN_ADDR_LAST; addr++) {
@@ -230,10 +295,12 @@ OP_DECLARE_READ(CONTRACT_I2C, OP_SCAN) {
   return cmd_reply(out, &res, sizeof(res));
 }
 
-/*******************************************************************************
- * CONTRACT_I2C : OP_RECOVER (write)
- * Recovers a stuck bus by clocking SCL until a slave releases SDA.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_I2C OP_RECOVER (write): recovers a stuck bus by clocking SCL until a slave releases SDA.
+ * @param c The controller.
+ * @param args Unused.
+ * @return NULL, or ERR_I2C_BUS_RESET with the ESP error.
+ */
 OP_DECLARE_WRITE(CONTRACT_I2C, OP_RECOVER) {
   esp_err_t rc = i2c_master_bus_reset(c->bus);
   return rc == ESP_OK ? NULL : ERR_WRAP(ERR_ESP(rc), ERR_I2C_BUS_RESET, .bus = c->id);
@@ -241,7 +308,11 @@ OP_DECLARE_WRITE(CONTRACT_I2C, OP_RECOVER) {
 
 /* ---- Lifecycle ---- */
 
-// The device's resource: the controller, deleted when it was made. Added after the pins, so it goes before them.
+/**
+ * @brief The device's resource: the controller, deleted when it was made. Added after the pins, so it goes before them.
+ * @param arg The controller (esp_i2c_t*).
+ * @return The first error, or NULL.
+ */
 static err_h bus_release(void* arg) {
   esp_i2c_t* c = arg;
   if (c->bus == NULL) {
@@ -256,30 +327,35 @@ static err_h bus_release(void* arg) {
   return err;
 }
 
-/*******************************************************************************
- * ESP_I2C : suspend (lifecycle)
- * No-op: bus has no outputs to make safe and transfers stay open (ALWAYS) for
- * slave devices' suspend hooks.
- ******************************************************************************/
+/**
+ * @brief Suspend hook: a no-op. The bus has no outputs to make safe, and its transfers stay open (ALWAYS) for the slave
+ * devices' suspend hooks.
+ * @param c The controller (unused).
+ * @return NULL.
+ */
 static err_h suspend(esp_i2c_t* c) {
   return NULL;
 }
 
-/*******************************************************************************
- * ESP_I2C : resume (lifecycle)
- * No-op: bus stays active across suspend/resume.
- ******************************************************************************/
+/**
+ * @brief Resume hook: a no-op. The bus stays active across suspend and resume.
+ * @param c The controller (unused).
+ * @return NULL.
+ */
 static err_h resume(esp_i2c_t* c) {
   return NULL;
 }
 
 /* ---- Create ---- */
 
-/*******************************************************************************
- * ESP_I2C : create (init)
- * Validates I2C port, locks SDA/SCL as peripheral pins, registers bus_release
- * resource and creates the ESP-IDF I2C master bus.
- ******************************************************************************/
+/**
+ * @brief CREATE (init): validates the I2C port, locks SDA and SCL as peripheral pins, registers the bus_release resource,
+ * and creates the ESP-IDF I2C master bus.
+ * @param id The device id.
+ * @param c The controller.
+ * @param cfg The CREATE config: port, SDA and SCL pins, and the internal pull-ups.
+ * @return NULL, or the range error for the port, a pin claim error, ERR_I2C_BUS_INIT, or a resource error.
+ */
 static err_h create(uint8_t id, esp_i2c_t* c, const esp_i2c_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->port, 0, SOC_I2C_NUM - 1);
   c->id = id;
@@ -303,12 +379,7 @@ static err_h create(uint8_t id, esp_i2c_t* c, const esp_i2c_cfg_t* cfg) {
   return NULL;
 }
 
-/*******************************************************************************
- * ESP_I2C : type registration (k_ops & SYS_DEVICE_TYPE_DEFINE)
- * Exposes I2C contract operations (attach/detach/xfer, probe/scan/recover,
- * raw R/W).
- ******************************************************************************/
-
+/** @brief The op table (k_ops): the I2C contract operations (attach, detach, xfer, probe, scan, recover, raw read and write). */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_I2C, OP_ATTACH),  OP_ENTRY_W(CONTRACT_I2C, OP_DETACH), OP_ENTRY_W(CONTRACT_I2C, OP_XFER),
     OP_ENTRY_R(CONTRACT_I2C, OP_PROBE),   OP_ENTRY_R(CONTRACT_I2C, OP_SCAN),   OP_ENTRY_W(CONTRACT_I2C, OP_RECOVER),

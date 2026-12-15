@@ -1,13 +1,3 @@
-#pragma once
-
-#include <stdbool.h>
-
-#include "cmd.h"
-#include "data_matrix.h"
-#include "kconfig/sys_data_provider.h"
-#include "sys_data_provider.h"
-#include "utils.h"
-
 /**
  * @file sys_data_provider_driver.h
  * @brief Driver interface for sys_data_provider (a driver only). A driver's own struct starts with the base,
@@ -31,6 +21,16 @@
  * - A packet that was on its way when the provider was removed may reach a provider CREATEd again in the same slot
  *   meanwhile: it is taken as that provider's.
  */
+
+#pragma once
+
+#include <stdbool.h>
+
+#include "cmd.h"
+#include "data_matrix.h"
+#include "kconfig/sys_data_provider.h"
+#include "sys_data_provider.h"
+#include "utils.h"
 
 #ifdef __cplusplus
 extern "C" {

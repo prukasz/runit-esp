@@ -1,3 +1,8 @@
+/**
+ * @file sys_uart_codec.c
+ * @brief The UART line codec (sys_uart_codec.h): CRC16 and COBS framing of a FRAMED line, and the TX queue's rings.
+ */
+
 #include "sys_uart_codec.h"
 
 #include <string.h>
@@ -6,6 +11,12 @@
 
 #define ITEM_BYTES(n) ((((uint32_t)(n) + 3u) & ~3u) + 8u)  // a NOSPLIT ring's room for an item of n bytes
 
+/**
+ * @brief CRC16-CCITT (poly 0x1021, init 0xFFFF, no reflection, no final xor) of a byte run.
+ * @param data The bytes
+ * @param len  Their count
+ * @return The CRC
+ */
 static uint16_t crc16(const uint8_t* data, uint32_t len) {
   uint16_t crc = 0xFFFFu;
   for (uint32_t i = 0; i < len; i++) {
@@ -17,6 +28,13 @@ static uint16_t crc16(const uint8_t* data, uint32_t len) {
   return crc;
 }
 
+/**
+ * @brief COBS-encodes a run of bytes (the 0x00s are removed; the caller adds the frame's 0x00s).
+ * @param in  The bytes to encode
+ * @param len Their count
+ * @param out Buffer for the encoding, at least SYS_UART_COBS_MAX(len) bytes
+ * @return The encoded size
+ */
 static uint32_t cobs_encode(const uint8_t* in, uint32_t len, uint8_t* out) {
   uint32_t code_at = 0;
   uint32_t pos = 1;
@@ -36,6 +54,12 @@ static uint32_t cobs_encode(const uint8_t* in, uint32_t len, uint8_t* out) {
   return pos;
 }
 
+/**
+ * @brief COBS-decodes a run of bytes in place.
+ * @param[in,out] buf The encoded bytes; the decoded ones are written at its start
+ * @param[in]     len Their count
+ * @return The decoded size, or 0 for a malformed code byte or a block running past `len`
+ */
 static uint32_t cobs_decode(uint8_t* buf, uint32_t len) {
   uint32_t pos = 0;
   uint32_t i = 0;
@@ -67,7 +91,12 @@ uint32_t sys_uart_unframe(uint8_t* buf, uint32_t len) {
  * The TX queue
  * ------------------------------------------------------------------------- */
 
-// Bytes taken in a NOSPLIT ring. xRingbufferGetCurFreeSize() can't tell: it caps the free size at the largest item.
+/**
+ * @brief Bytes taken in a NOSPLIT ring. xRingbufferGetCurFreeSize() can't tell: it caps the free size at the largest item.
+ * @param rb  The ring
+ * @param cap The ring's size in bytes
+ * @return The bytes in use
+ */
 static uint32_t ring_used(RingbufHandle_t rb, uint32_t cap) {
   UBaseType_t free_off = 0, acq_off = 0, items = 0;
   vRingbufferGetInfo(rb, &free_off, NULL, NULL, &acq_off, &items);

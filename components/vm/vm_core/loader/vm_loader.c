@@ -1,3 +1,7 @@
+/**
+ * @file vm_loader.c
+ * @brief Program loader: the state machine of a load and the operations that build a program under the program barrier.
+ */
 #include "vm_loader.h"
 #include <string.h>
 #include "vm_errors.h"
@@ -11,15 +15,26 @@
 #include "vm_router.h"
 
 
+/** @brief Lifecycle state of the loaded program. */
 static vm_load_state_e s_state = VM_LOAD_EMPTY;
-static uint16_t s_gen;  // loads (OPEN, RESET) since the start: LOADED's gen
+/** @brief Number of loads (OPEN, RESET) since the start: the generation LOADED carries. */
+static uint16_t s_gen;
 
-/* The program was replaced or reset: LOADED, after the barrier is let go (deferred: a listener may call the VM). */
+/**
+ * @brief Publishes VM_EV_LOADED: the program was replaced or reset.
+ *
+ * Deferred, so the event goes out after the program barrier is let go: a listener may call the VM.
+ */
 static void publish_loaded(void) {
   s_gen++;
   err_report(SYS_EVENT_PUBLISH_DEFER(VM_EV_LOADED, 0, 0, .gen = s_gen));
 }
 
+/**
+ * @brief Checks that the loader is in state @p want and that the VM is stopped.
+ * @param want Required state.
+ * @return NULL when both hold, ERR_VM_LOAD_BAD_STATE for a wrong state, or ERR_VM_LOAD_RUNNING while the VM runs.
+ */
 static MUST_USE err_h require_state(vm_load_state_e want) {
   if (s_state != want) {
     return ERR_NEW(ERR_VM_LOAD_BAD_STATE, .state = (uint8_t)s_state, .expected = (uint8_t)want);
@@ -30,10 +45,15 @@ static MUST_USE err_h require_state(vm_load_state_e want) {
   return NULL;
 }
 
-/* Every stopped-loader mutation takes the same exclusive barrier as reset and
-   open. The first check avoids stopping a running program for a packet that is
-   invalid in that mode; the check of `previous` closes the race with a control
-   command arriving between the first check and barrier acquisition. */
+/**
+ * @brief Starts a mutation of the stopped loader: takes the program barrier and rechecks the state.
+ *
+ * Every stopped-loader mutation takes the same exclusive barrier as reset and open. The first check avoids stopping a
+ * running program for a packet that is invalid in that mode; the check of `previous` closes the race with a control
+ * command arriving between the first check and barrier acquisition.
+ * @param want Required loader state.
+ * @return NULL with the barrier held (end_stopped_mutation releases it), else the error that refused the mutation.
+ */
 static MUST_USE err_h begin_stopped_mutation(vm_load_state_e want) {
   ERR_TRY(require_state(want));
 
@@ -51,6 +71,9 @@ static MUST_USE err_h begin_stopped_mutation(vm_load_state_e want) {
   return NULL;
 }
 
+/**
+ * @brief Ends a mutation started by begin_stopped_mutation: releases the program barrier, the VM stays stopped.
+ */
 static void end_stopped_mutation(void) {
   vm_exec_program_unlock(VM_RUN_STOPPED);
 }
@@ -127,8 +150,15 @@ err_h vm_loader_open(uint16_t obj_cnt, uint16_t acc_cnt, uint16_t blk_cnt, uint3
   return NULL;
 }
 
-/* An ID from the wire names a slot of a registry. VM_ID_NONE is not one: to the store it means "allocate without
-   binding", which would build an item nothing can find and the completeness check never sees. */
+/**
+ * @brief Refuses VM_ID_NONE as the ID of a wire record.
+ *
+ * An ID from the wire names a slot of a registry. VM_ID_NONE is not one: to the store it means "allocate without
+ * binding", which would build an item nothing can find and the completeness check never sees.
+ * @param kind Registry the ID is for.
+ * @param id   ID from the wire.
+ * @return NULL when @p id is a real ID, else ERR_VM_REG_OOB.
+ */
 static MUST_USE err_h wire_id_check(vm_reg_e kind, uint16_t id) {
   if (id == VM_ID_NONE) {
     return ERR_NEW(ERR_VM_REG_OOB, .kind = (uint8_t)kind, .id = id, .count = g_vm_store.reg[kind].count);
@@ -136,6 +166,13 @@ static MUST_USE err_h wire_id_check(vm_reg_e kind, uint16_t id) {
   return NULL;
 }
 
+/**
+ * @brief Creates an object at @p id (caller holds the barrier).
+ * @param id   Object registry ID.
+ * @param head Object descriptor from the wire.
+ * @param name Tag string, used when the head names one.
+ * @return NULL on success, or the error of the ID, type, retention or object build check.
+ */
 static MUST_USE err_h add_obj_unlocked(uint16_t id, const vm_obj_head_t* head, const char* name) {
   ERR_CHECK(head != NULL, ERR_NULL_PTR);
   ERR_TRY(wire_id_check(VM_REG_OBJ, id));
@@ -159,6 +196,14 @@ err_h vm_loader_add_obj(uint16_t id, const vm_obj_head_t* head, const char* name
   return err;
 }
 
+/**
+ * @brief Writes initial data or child links into an object (caller holds the barrier).
+ * @param id        Object registry ID.
+ * @param start_idx First element to write.
+ * @param data      Payload bytes, or little-endian child IDs for a PTR object.
+ * @param len       Length of @p data in bytes.
+ * @return NULL on success, or ERR_VM_ACC_UNKNOWN_ID, the range error of the write, or ERR_NULL_PTR.
+ */
 static MUST_USE err_h set_data_unlocked(uint16_t id, uint16_t start_idx, const uint8_t* data, uint16_t len) {
   ERR_CHECK(data != NULL, ERR_NULL_PTR);
 
@@ -196,6 +241,15 @@ err_h vm_loader_set_data(uint16_t id, uint16_t start_idx, const uint8_t* data, u
   return err;
 }
 
+/**
+ * @brief Creates an accessor and binds its index steps (caller holds the barrier).
+ * @param acc_id       Accessor registry ID.
+ * @param root_obj_id  Root object of the path.
+ * @param idx_count    Number of index steps.
+ * @param idx_data     Index steps, back to back as vm_wire_idx_*_t records.
+ * @param idx_len      Length of @p idx_data in bytes; every byte must be consumed.
+ * @return NULL on success, or the error of a malformed step, an unknown reference or a fixed path that does not resolve.
+ */
 static MUST_USE err_h add_accessor_unlocked(uint16_t acc_id, uint16_t root_obj_id, uint8_t idx_count,
                                    const uint8_t* idx_data, uint16_t idx_len) {
   ERR_TRY(wire_id_check(VM_REG_ACC, acc_id));
@@ -253,6 +307,12 @@ err_h vm_loader_add_accessor(uint16_t acc_id, uint16_t root_obj_id, uint8_t idx_
   return err;
 }
 
+/**
+ * @brief Creates a block at @p blk_id and queues the events for a block that reads them (caller holds the barrier).
+ * @param blk_id Block registry ID.
+ * @param cfg    Block configuration from the wire.
+ * @return NULL on success, or the error of vm_block_create.
+ */
 static MUST_USE err_h add_block_unlocked(uint16_t blk_id, const vm_block_cfg_t* cfg) {
   ERR_CHECK(cfg != NULL, ERR_NULL_PTR);
   ERR_TRY(wire_id_check(VM_REG_BLK, blk_id));

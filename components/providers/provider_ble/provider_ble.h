@@ -1,13 +1,13 @@
+/**
+ * @file provider_ble.h
+ * @brief The CREATE config of provider_ble (provider_ble.md): the only thing the driver publishes. Whoever makes a
+ * BLE provider (app/runit, the board's record) fills it; the driver is reached through the registry, never called.
+ */
 #pragma once
 
 #include <stdint.h>
 
-/**
- * @file provider_ble.h
- * @brief The CREATE config of provider_ble (PROVIDER_BLE.MD): the only thing the driver publishes. Whoever makes a
- * BLE provider (app/runit, the board's record) fills it; the driver is reached through the registry, never called.
- */
-
+/** @brief BLE provider flags: the `flags` byte of the CREATE cfg. */
 //#ref-defines provider_ble_flag @alias BLE provider flags @prefix PROVIDER_BLE_
 #define PROVIDER_BLE_FRAMED (1u << 0)  //@alias Framed @description The characteristic carries frames (a session's way); else raw bytes
 

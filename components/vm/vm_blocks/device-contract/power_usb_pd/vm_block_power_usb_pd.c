@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_power_usb_pd.c
+ * @brief The POWER_USB_PD device block (VM_BLK_POWER_USB_PD): a USB-PD sink's settings and its source limits.
+ */
 #include "vm_block_device.h"
 
 /*
@@ -7,12 +11,12 @@
  *  (->ARG1)   |              | ->RESULT1 (current)
  *             ----------------
  *
- *  VM_BLK_POWER_USB_PD -- the POWER_USB_PD contract (SYS_POWER_CONTRACT.MD): a USB-PD sink (AP33772S). The operation is in the
- *  state (`op`, PD_OP_*). The engine, the kinds of operation and ENO are in vm_block_device.h.
+ *  VM_BLK_POWER_USB_PD -- the POWER_USB_PD contract (sys_power_contract.md): a USB-PD sink (AP33772S). The operation
+ *  is in the state (`op`, CONTRACT_PD_OP_*). The engine, the kinds of operation and ENO are in vm_block_device.h.
  *
  *  Operation (op)        Inputs                             Results                      Kind
- *  SET_SETTINGS          voltage mV, current mA             -                            CHANGE
- *  GET_LIMITS            -                                  0: voltage mV, 1: current mA READ
+ *  SET_SETTINGS          voltage V, current mA             -                            CHANGE
+ *  GET_LIMITS            -                                  0: voltage V, 1: current mA READ
  *
  *  GET_LIMITS is the highest-voltage offer of the source. Not here: LIST_OPTIONS (it answers an array).
  */
@@ -22,6 +26,7 @@
 _Static_assert(sizeof(CONTRACT_PD_value_OP_SETTINGS_t) == 8 && sizeof(sys_power_usb_pd_limits_t) == 8,
                "a POWER_USB_PD struct changed: update the table of the POWER_USB_PD block");
 
+/** @brief The POWER_USB_PD operations the block runs: SETTINGS (CHANGE) and LIMITS (READ). */
 static const vm_dev_op_t k_ops[] = {
     {.op = CONTRACT_PD_OP_SETTINGS,
      .act = VM_DEV_ACT_CHANGE,

@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_policy_router.c
+ * @brief The device fault policy router handlers: exposes OP_POLICY read/write over sys_device_policy.h.
+ */
+
 #include "sys_device_policy_router.h"
 
 #include "sys_device.h"
@@ -13,6 +18,7 @@ ROUTER_WRITE(POLICY, OP_POLICY) {
   return sys_device_policy_set(args->id, &p);
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY(POLICY, OP_POLICY),
 };

@@ -1,12 +1,21 @@
+/**
+ * @file sys_device_event_contract.c
+ * @brief Device event subscription bridge (sys_device_event_contract.h): packs device ID, generation and op into the
+ * event subscriber context so late events never hit a recycled device slot.
+ */
+
 #include "sys_device_event_contract.h"
 
 #include <stdint.h>
 
 #include "sys_device_driver.h"
 
-/* The listener's ctx packs sys_device_target_t ([op u16][gen u8][id u8]): no pointer to a device that can go away,
- * and a late delivery never hits a new device created under the same ID. */
-
+/**
+ * @brief Event callback: unpacks the target (id, generation, op) and delivers the event + payload to the device.
+ * @param[in] event Delivered event header and trailing payload.
+ * @param[in] ctx   Packed sys_device_target_t.
+ * @return Result of sys_device_deliver().
+ */
 static err_h on_event(const sys_event_t* event, void* ctx) {
   const sys_device_target_t t = sys_device_target_unpack(ctx);
   return sys_device_deliver(t.id, t.gen, t.op, event, (uint32_t)sizeof(*event) + event->len);

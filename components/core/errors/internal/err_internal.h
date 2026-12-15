@@ -1,11 +1,11 @@
-#pragma once
-
 /**
  * @file err_internal.h
  * @brief What only the errors component's own files share (PRIV_INCLUDE_DIRS): the node's layout, a tag's parts, the
  * tag registry's lookup and the pool. A host test that must reach inside a node (a cyclic chain, the pool) includes
  * it too; nothing else does.
  */
+
+#pragma once
 
 #include "errors.h"
 #include "kconfig/errors.h"
@@ -24,11 +24,11 @@ extern "C" {
  */
 struct __attribute__((packed, aligned(4))) err {
 #if CONFIG_ERRORS_INFO
-  const err_info_t* info;
+  const err_info_t* info;  /**< Where the node was made (ERR_NEW's call site); NULL when not known */
 #endif
-  err_h next;
-  uint32_t tag;
-  uint8_t data[];
+  err_h next;              /**< The cause, the deeper node; NULL at the root cause */
+  uint32_t tag;            /**< ERR_TAG(module, code) */
+  uint8_t data[];          /**< The payload, ERR_DATA_MAX bytes */
 };
 
 _Static_assert(sizeof(struct err) == ERR_HDR_LEN, "ERR_HDR_LEN is not the node's header");

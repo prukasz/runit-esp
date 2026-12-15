@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_counter.c
+ * @brief The COUNTER block (VM_BLK_COUNTER): an IEC 61131-3 up / down counter, kept in its CV output.
+ */
 #include <string.h>
 #include "vm_blocks.h"
 
@@ -18,50 +22,73 @@
  *  UP and DOWN are sampled on every pass, enabled or not, so enabling the block is never an edge.
  */
 
-#define VM_CTR_F_WRAP (1u << 0)  // Past an end, carried round to the other
+/** @brief Bit of the block's flags: past an end, the count is carried round to the other end. */
+#define VM_CTR_F_WRAP (1u << 0)
 
-#define VM_CTR_RT_UP   (1u << 0)  // UP on the last pass
-#define VM_CTR_RT_DOWN (1u << 1)  // DOWN on the last pass
+/** @brief Bit of `rt`: UP was true on the last pass. */
+#define VM_CTR_RT_UP   (1u << 0)
+/** @brief Bit of `rt`: DOWN was true on the last pass. */
+#define VM_CTR_RT_DOWN (1u << 1)
 
+/** @brief The state of a COUNTER block: the preset, the range of the count, its flags and the last inputs. */
 typedef struct __attribute__((aligned(4))) {
-  int32_t pv;  // Preset while PV is unwired
-  int32_t min;  // Lowest count, and where RESET puts it
-  int32_t max;  // Highest count
-  uint8_t flags;  // VM_CTR_F_*
-  uint8_t rt;  // VM_CTR_RT_*: the inputs on the last pass
-  uint8_t _pad[2];
+  int32_t pv;  /**< Preset while PV is unwired */
+  int32_t min;  /**< Lowest count, and where RESET puts it */
+  int32_t max;  /**< Highest count */
+  uint8_t flags;  /**< VM_CTR_F_* bits */
+  uint8_t rt;  /**< VM_CTR_RT_*: the inputs on the last pass */
+  uint8_t _pad[2];  /**< Padding to 16 bytes */
 } vm_block_counter_data_t;
 
 _Static_assert(sizeof(vm_block_counter_data_t) == 16, "vm_block_counter_data_t must be 16 bytes");
 
+/** @brief The inputs of the COUNTER block. */
 typedef enum vm_in_counter_e {
-  VM_IN_CTR_UP = 0,  // Counts up on its rising edge.
-  VM_IN_CTR_DOWN,  // Counts down on its rising edge.
-  VM_IN_CTR_RESET,  // While true: CV = min.
-  VM_IN_CTR_LOAD,  // While true: CV = PV.
-  VM_IN_CTR_PV,  // The preset. Unwired: the pv constant.
+  VM_IN_CTR_UP = 0,  /**< Counts up on its rising edge */
+  VM_IN_CTR_DOWN,  /**< Counts down on its rising edge */
+  VM_IN_CTR_RESET,  /**< While true: CV = min */
+  VM_IN_CTR_LOAD,  /**< While true: CV = PV */
+  VM_IN_CTR_PV,  /**< The preset. Unwired: the pv constant */
 } vm_in_counter_e;
 
+/** @brief The outputs of the COUNTER block. */
 typedef enum vm_out_counter_e {
-  VM_OUT_CTR_CV = 0,  // The count.
-  VM_OUT_CTR_QU,  // CV >= PV.
-  VM_OUT_CTR_QD,  // CV <= min.
+  VM_OUT_CTR_CV = 0,  /**< The count */
+  VM_OUT_CTR_QU,  /**< CV >= PV */
+  VM_OUT_CTR_QD,  /**< CV <= min */
 } vm_out_counter_e;
 
+/**
+ * @brief Load-time check: the lowest count is not above the highest.
+ * @param[in] b The block
+ * @return true when min <= max
+ */
 static bool vm_verify_counter(vm_block_h b) {
   vm_block_counter_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
   return d.min <= d.max;
 }
 
-// The count CV holds now, read from the output (a value the app or a restart put there counts too), kept in [min, max].
+/**
+ * @brief The count CV holds now, read from the CV output, so a value the app or a restart wrote there counts too.
+ * @param[in] d  The block's state (min and max)
+ * @param[in] cv The CV output
+ * @return The count, kept in [min, max]; 0 (then kept in range) when the output holds no scalar
+ */
 static int32_t vm_ctr_cv(const vm_block_counter_data_t* d, vm_obj_h cv) {
   const uint8_t t = cv->head.d.obj_t;
   const int32_t v = (vm_type_is_scalar(t) && cv->head.payload_size) ? vm_get_as_i32((vm_obj_t_e)t, cv->payload) : 0;
   return v < d->min ? d->min : v > d->max ? d->max : v;
 }
 
-// `cv` moved by `step` (+1 / -1), kept in [min, max].
+/**
+ * @brief The count moved by a step (+1 or -1), kept in [min, max]: held at the end, or carried round when VM_CTR_F_WRAP
+ * is set.
+ * @param[in] d    The block's state (min, max and flags)
+ * @param[in] cv   The count now
+ * @param[in] step The step, +1 or -1 (0 for no change)
+ * @return The new count
+ */
 static int32_t vm_ctr_step(const vm_block_counter_data_t* d, int32_t cv, int32_t step) {
   const int64_t n = (int64_t)cv + step;
   if (n > d->max) return (d->flags & VM_CTR_F_WRAP) ? d->min : d->max;
@@ -69,6 +96,10 @@ static int32_t vm_ctr_step(const vm_block_counter_data_t* d, int32_t cv, int32_t
   return (int32_t)n;
 }
 
+/**
+ * @brief The COUNTER run function: one pass of the counter, as described in the file header.
+ * @param[in] b The block
+ */
 static void vm_blk_counter(vm_block_h b) {
   vm_block_counter_data_t* d = (vm_block_counter_data_t*)vm_block_get_custom_data(b);
   vm_obj_h* q = vm_block_get_outputs(b);

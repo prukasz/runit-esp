@@ -1,3 +1,9 @@
+/**
+ * @file router_queue.c
+ * @brief The router's queue and port (router_queue.h): the rings that router_inject fills, the port's frames in, the two
+ * tasks that route the queued commands (the work task and the urgent one) and router_run_urgent.
+ */
+
 #include "router_queue.h"
 #include "kconfig/errors.h"
 #include "kconfig/router_queue.h"
@@ -19,25 +25,29 @@ U_RINGBUFFER_DEFINE(router_urgent_rb, CONFIG_ROUTER_URGENT_QUEUE_SIZE, RINGBUF_T
 U_TASK_DEFINE(router_work_task_h, CONFIG_ROUTER_WORK_TASK_STACK);
 U_TASK_DEFINE(router_urgent_task_h, CONFIG_ROUTER_URGENT_TASK_STACK);
 
-// A queued command: this header, then its request [key][dir]... Its answer goes to `done`, else to the port `port`.
+/**
+ * @brief A queued command: this header, then its request [key][dir]... Its answer goes to `done`, else to the port `port`.
+ */
 typedef struct {
-  router_done_f done;
-  void* ctx;
-  uint16_t seq;
-  uint8_t src;
-  uint8_t flags;
-  data_matrix_port_id_t port;  // the port it came from (done NULL); 0: none
+  router_done_f done;          /**< Where the answer goes; NULL: to `port` */
+  void* ctx;                   /**< Given to `done` */
+  uint16_t seq;                /**< The sender's seq */
+  uint8_t src;                 /**< The sender's id (cmd_req_t.src) */
+  uint8_t flags;               /**< ROUTER_FLAG_* */
+  data_matrix_port_id_t port;  /**< The port it came from (done NULL); 0: none */
 } item_t;
 
+/** @brief The dispatch state: the fn waiting for the urgent task, the seq of the board's own commands, the answer buffers. */
 static struct {
-  void (*urgent_fn)(void);  // router_run_urgent: the fn waiting to run, NULL when none
-  uint16_t inject_seq;      // seq of the board's own commands
-  // One answer buffer per task (the two run at the same time): the answer's header, then its data.
+  void (*urgent_fn)(void);     /**< router_run_urgent: the fn waiting to run, NULL when none */
+  uint16_t inject_seq;         /**< The seq of the board's own commands */
+  /** One answer buffer per task (the two run at the same time): the answer's header, then its data. */
   uint8_t buf_work[CMD_FRAME_MAX];
   uint8_t buf_urgent[CMD_FRAME_MAX];
 } s_dispatch;
 
-static __thread const cmd_req_t* s_route;  // per router task: the command it is routing, NULL between commands
+/** @brief The command the calling router task is routing; NULL between commands. Per task. */
+static __thread const cmd_req_t* s_route;
 
 static void port_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len);
@@ -48,8 +58,12 @@ data_matrix_port_t router_port = {.id = ROUTER_PORT, .in = port_in};
  * Reporting
  * ------------------------------------------------------------------------- */
 
-// Ends a command's chain: logged with the command ("cmd src f0 seq 7 flags 00 req 02 02 00") and handed to the error
-// sink with it (its record on the errors stream).
+/**
+ * @brief Ends a command's chain: logs it with the command ("cmd src f0 seq 7 flags 00 req 02 02 00") and hands it to the
+ * error sink with the command (its record goes to the errors stream). Frees nothing: err_report_ex does.
+ * @param cmd The command the chain belongs to.
+ * @param err The chain, owned: reported and freed.
+ */
 static void report_cmd(const cmd_req_t* cmd, err_h err) {
   char ctx[48 + 3 * CONFIG_ERRORS_RECORD_REQ_MAX + 4];
   int pos = snprintf(ctx, sizeof(ctx), "cmd src %02x seq %u flags %02x req", cmd->src, cmd->seq, cmd->flags);
@@ -67,12 +81,19 @@ static void report_cmd(const cmd_req_t* cmd, err_h err) {
  * Queue: router_inject
  * ------------------------------------------------------------------------- */
 
-// Wakes the urgent task: a command in its ring, or a fn to run.
+/** @brief Wakes the urgent task: a command in its ring, or a fn to run. */
 static void wake_urgent(void) {
   xTaskNotifyGive(router_urgent_task_h);
 }
 
-// Copies a command into the ring of its flags: its request, after `key` when it came in a frame (key NULL: in req).
+/**
+ * @brief Copies a command into the ring its flags select: its request, after `key` when it came in a frame.
+ * @param item The command's header (done, ctx, seq, src, flags, port).
+ * @param key  The request's key when it came in a frame, NULL when `req` holds the whole request.
+ * @param req  The request, or its body after the key.
+ * @param req_len Bytes in `req`.
+ * @return NULL when queued; ERR_ROUTER_FRAME_LEN (too short or too long), ERR_ROUTER_QUEUE_FULL (no room in the ring).
+ */
 static err_h enqueue(const item_t* item, const uint8_t* key, const uint8_t* req, uint32_t req_len) {
   const uint32_t head = key != NULL ? 1u : 0u;
   ERR_CHECK_IN_RANGE(head + req_len, REQ_MIN_BYTES, REQ_MAX_BYTES, ERR_ROUTER_FRAME_LEN, .src = item->src,
@@ -111,7 +132,15 @@ err_h router_inject(cmd_in_t req, uint8_t flags, router_done_f done, void* ctx) 
  * The port: frames in, answers to the port a request came from
  * ------------------------------------------------------------------------- */
 
-// An answer's header at `at`: the request's key and seq, its status, its URGENT; src for the session to set.
+/**
+ * @brief Writes an answer's header: the request's key and seq, its status and its URGENT flag; src is left for the
+ * session to set.
+ * @param[out] at     CMD_HEAD bytes.
+ * @param key         The request's key.
+ * @param seq         The request's seq.
+ * @param status      ROUTER_STATUS_OK or ROUTER_STATUS_ERROR.
+ * @param flags       The request's ROUTER_FLAG_*.
+ */
 static void answer_head(uint8_t* at, uint8_t key, uint16_t seq, uint8_t status, uint8_t flags) {
   const cmd_hdr_t hdr = {
       .type = (uint8_t)(CMD_TYPE(CMD_ANSWER) | (status == ROUTER_STATUS_ERROR ? CMD_TYPE_STATUS : 0u) |
@@ -123,7 +152,15 @@ static void answer_head(uint8_t* at, uint8_t key, uint16_t seq, uint8_t status, 
   memcpy(at, &hdr, CMD_HEAD);
 }
 
-// A request the queue refused: answered ERROR at once (NOWAIT; not a NOREPLY one) and reported. On the sender's task.
+/**
+ * @brief Rejects a request the queue refused: answers it with ERROR at once (NOWAIT; not a NOREPLY one) and reports it.
+ * Runs on the sender's task.
+ * @param to   The port the request came from.
+ * @param hdr  The request's header.
+ * @param body The request's body after the header's key.
+ * @param len  Bytes in `body`.
+ * @param err  The refusal, owned: reported.
+ */
 static void reject(data_matrix_port_id_t to, const cmd_hdr_t* hdr, const uint8_t* body, uint32_t len, err_h err) {
   uint8_t req[CONFIG_ERRORS_RECORD_REQ_MAX];  // [key][body], as much as a record keeps
   const uint32_t n = len < sizeof(req) - 1u ? len : (uint32_t)sizeof(req) - 1u;
@@ -140,7 +177,14 @@ static void reject(data_matrix_port_id_t to, const cmd_hdr_t* hdr, const uint8_t
   report_cmd(&cmd, err);
 }
 
-// A frame for the router: a REQUEST is queued, an ANSWER ends this board's call; anything else is not the router's.
+/**
+ * @brief The router port's input: a REQUEST is queued, an ANSWER ends this board's call; any other frame is ignored.
+ * @param self  The router's port.
+ * @param from  The port the frame came from.
+ * @param flags Unused.
+ * @param data  The frame: [cmd_hdr_t][body].
+ * @param len   Bytes in `data`.
+ */
 static void port_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len) {
   (void)self;
@@ -189,8 +233,12 @@ err_h router_run_urgent(void (*fn)(void)) {
  * Tasks
  * ------------------------------------------------------------------------- */
 
-// Routes one queued command, hands its answer to its done or its port and reports what failed. `buf` is CMD_FRAME_MAX:
-// the answer's header, then its data.
+/**
+ * @brief Routes one queued command, hands its answer to its done or its port, and reports what failed.
+ * @param slot The queued item: the item_t header, then its request.
+ * @param size Bytes in `slot`.
+ * @param[out] buf CMD_FRAME_MAX bytes: the answer's header, then its data.
+ */
 static void process(const uint8_t* slot, size_t size, uint8_t* buf) {
   item_t item;
   memcpy(&item, slot, sizeof(item));
@@ -223,6 +271,10 @@ static void process(const uint8_t* slot, size_t size, uint8_t* buf) {
   }
 }
 
+/**
+ * @brief The work task: routes the queued normal commands, one at a time, in the order they were queued.
+ * @param arg Unused.
+ */
 static void work_task(void* arg) {
   (void)arg;
   while (true) {
@@ -235,8 +287,12 @@ static void work_task(void* arg) {
   }
 }
 
-/* Drains its ring and runs the waiting fn, then sleeps until woken. Draining first takes what was queued before the
- * task started; a wake between the drain and the wait leaves its notification pending, so the wait returns at once. */
+/**
+ * @brief The urgent task: drains its ring and runs the waiting fn, then sleeps until woken. Draining first takes what
+ * was queued before the task started; a wake between the drain and the wait leaves its notification pending, so the
+ * wait returns at once.
+ * @param arg Unused.
+ */
 static void urgent_task(void* arg) {
   (void)arg;
   while (true) {
@@ -255,8 +311,10 @@ static void urgent_task(void* arg) {
   }
 }
 
-// Before app_main: the router tasks (static: stack and TCB in U_TASK_DEFINE), after the rings above; the port; the
-// calls' timer.
+/**
+ * @brief The router's constructor, before app_main: starts the two router tasks (their stacks and TCBs are static, in
+ * U_TASK_DEFINE), registers the router's port and starts the calls' timer.
+ */
 __attribute__((constructor)) static void router_start(void) {
   U_TASK_START(router_urgent_task_h, urgent_task, NULL, CONFIG_ROUTER_URGENT_TASK_PRIO);
   U_TASK_START(router_work_task_h, work_task, NULL, CONFIG_ROUTER_WORK_TASK_PRIO);

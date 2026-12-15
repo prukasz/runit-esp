@@ -1,10 +1,10 @@
-#pragma once
-
 /**
  * @file err_record.h
- * @brief The error record (ERRORS.MD "Error record"): a chain as bytes, with what caused it - the same bytes in an
+ * @brief The error record (errors.md "Error record"): a chain as bytes, with what caused it - the same bytes in an
  * ERROR answer, on the errors stream and in the history - and back.
  */
+
+#pragma once
 
 #include <stdint.h>
 #include "cmd_types.h"
@@ -15,12 +15,14 @@
 extern "C" {
 #endif
 
+/** @brief Where an error record came from: the first byte of the record (ERR_RECORD_SRC_*). */
 //#ref-enum @alias Error Record Source
 typedef enum {
   ERR_RECORD_SRC_INTERNAL = 0,  //@alias Internal @description No request (task, timer, boot); later device ID/task may follow
   ERR_RECORD_SRC_COMMAND = 1,  //@alias Command @description Raised while running a command
 } err_record_src_e;
 
+/** @brief The flag bit and the stamp size of an error record. */
 //#ref-defines err_record_flag @alias Error Record Flags @prefix ERR_RECORD_
 #define ERR_RECORD_REQ_CUT     0x80u  //@alias Request cut @description Bit 7 of request length: request was cut to fit, more was sent
 #define ERR_RECORD_STAMP_BYTES 8u  //@alias Time stamp bytes @description The u64 LE UTC time in ms (the board's clock) right after the source byte; counts from the start while no client has set the clock (before 2020: not a date)
@@ -73,7 +75,7 @@ uint32_t err_record_cmd(const cmd_req_t* cmd, err_h chain, uint8_t* buf, uint32_
  * @param data   The record.
  * @param len    Bytes in `data`.
  * @param chain  Out: the chain (NULL when it has no node).
- * @return NULL when parsed; ERR_RECORD_CUT (a record cut short).
+ * @return NULL when parsed; ERR_RECORD_CUT (a record cut short); ERR_NULL_PTR (`chain` or a non-empty `data` is NULL).
  */
 MUST_USE err_h err_record_parse(const uint8_t* data, uint32_t len, err_h* chain);
 

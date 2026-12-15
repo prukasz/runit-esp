@@ -1,8 +1,3 @@
-#pragma once
-#include <sdkconfig.h>
-#include "errors.h"
-#include "vm_obj.h"
-
 /**
  * @file vm_retain.h
  * @brief Retentive objects: values that survive a reboot or a program re-upload.
@@ -36,7 +31,15 @@
  * fit CONFIG_VM_RETAIN_MAX_BYTES; the loader checks it per object.
  */
 
-/** @brief Start the retain task and read the kept record. Boot step, after nvs_store_init. */
+#pragma once
+#include <sdkconfig.h>
+#include "errors.h"
+#include "vm_obj.h"
+
+/**
+ * @brief Start the retain task and read the kept record. Boot step, after nvs_store_init.
+ * @return NULL on success, or NVS open/read error.
+ */
 MUST_USE err_h vm_retain_init(void);
 
 /** @brief New program: reset the size budget and arm the restore for its first start. */
@@ -50,19 +53,23 @@ void vm_retain_on_reset(void);
  * and its record must fit what is left of CONFIG_VM_RETAIN_MAX_BYTES.
  * No-op for objects without the flag.
  *
- * @return NULL, ERR_VM_RETAIN_UNNAMED, or ERR_VM_RETAIN_TOO_BIG.
+ * @param[in] obj_id Object ID being loaded.
+ * @param[in] head   Object header containing flags, name size and payload size.
+ * @return NULL, ERR_NULL_PTR, ERR_VM_RETAIN_UNNAMED, or ERR_VM_RETAIN_TOO_BIG.
  */
 MUST_USE err_h vm_retain_reserve(uint16_t obj_id, const vm_obj_head_t* head);
 
 /**
  * @brief Restore stored values into the loaded program, once, on its first start.
  * Call with the VM stopped. Later calls are no-ops until the next open.
+ * @return NULL on success, or ERR_VM_RETAIN_CORRUPT if the stored record is malformed.
  */
 MUST_USE err_h vm_retain_restore(void);
 
 /**
  * @brief End of a completed pass (VM task): capture on the period, hand changes
  * to the retain task.
+ * @param[in] now_ms Wall uptime in milliseconds.
  */
 void vm_retain_on_pass(uint64_t now_ms);
 
@@ -75,5 +82,6 @@ void vm_retain_save_stopped(void);
 /**
  * @brief Reset all: erase the stored values and stop saving until the next
  * program start (EXEC command VM_EXEC_RETAIN_CLEAR).
+ * @return NULL on success, or NVS erase error.
  */
 MUST_USE err_h vm_retain_clear(void);

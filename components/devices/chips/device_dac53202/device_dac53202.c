@@ -1,7 +1,8 @@
-/*
- * DAC53202: two-channel 10-bit voltage DAC over I2C. The whole device is this file: nothing includes it, the rest of
- * the firmware reaches it by its ID and the IO contract's ops (a channel is a pin: VOLTAGE sets it, RESET puts it
- * Hi-Z). Both channels take VDD (3.3 V) as their reference, gain 1x.
+/**
+ * @file device_dac53202.c
+ * @brief DAC53202: two-channel 10-bit voltage DAC over I2C. The whole device is this file: nothing includes it, the
+ * rest of the firmware reaches it by its ID and the IO contract's ops (a channel is a pin: VOLTAGE sets it, RESET puts
+ * it Hi-Z). Both channels take VDD (3.3 V) as their reference, gain 1x.
  */
 #include "sys_device_driver.h"
 #include "sys_i2c_contract.h"
@@ -41,6 +42,7 @@ typedef struct __attribute__((packed)) {
 #define CODE_MAX   1023u
 #define CODE_SHIFT 6u
 
+/** @brief Driver context of one DAC: the pins, the I2C device, and the power and last code of each channel. */
 typedef struct {
   uint8_t id;
   sys_io_pins_t pins;
@@ -51,11 +53,23 @@ typedef struct {
 
 #define SYS_DEVICE_CTX dac_t
 
+/**
+ * @brief Writes a 16-bit register, big endian.
+ * @param c    Driver context
+ * @param reg  Register address
+ * @param data Register value
+ * @return NULL on success, else the I2C error
+ */
 static err_h chip_write(dac_t* c, uint8_t reg, uint16_t data) {
   return sys_i2c_reg_write_u16(&c->i2c, reg, data, SYS_I2C_BE);
 }
 
-// Powers the VOUT of each channel of `mask` up and the others down (Hi-Z).
+/**
+ * @brief Powers the VOUT of each channel in mask up and the others down (Hi-Z), through COMMON-CONFIG.
+ * @param c    Driver context
+ * @param mask Bit per channel: set = powered up
+ * @return NULL on success, else the I2C error
+ */
 static err_h chip_set_power(dac_t* c, uint8_t mask) {
   const uint16_t reg = COMMON_DONT_CARE | ((mask & 1u) ? VOUT_ON_CH0 : PDN_CH0) | ((mask & 2u) ? VOUT_ON_CH1 : PDN_CH1);
   return chip_write(c, REG_COMMON_CONFIG, reg);
@@ -64,8 +78,11 @@ static err_h chip_set_power(dac_t* c, uint8_t mask) {
 /* ---- IO contract ---- */
 
 /*******************************************************************************
- * CONTRACT_IO : OP_VOLTAGE (write)
- * The code first, then the channel powered up: it starts at the new voltage.
+ * @brief CONTRACT_IO OP_VOLTAGE write: the code first, then the channel powered up, so it starts at the new voltage.
+ * @param c    Driver context
+ * @param args Pin (channel) and voltage_mV, 0 .. DAC53202_VREF_MV
+ * @param[out] out Unused
+ * @return NULL on success, else ERR_RANGE for a voltage out of range, or a pin or I2C error
  ******************************************************************************/
 OP_DECLARE_WRITE(CONTRACT_IO, OP_VOLTAGE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
@@ -82,8 +99,11 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_VOLTAGE) {
 }
 
 /*******************************************************************************
- * CONTRACT_IO : OP_VOLTAGE (read)
- * The voltage last set (from its code: the 10-bit rounding shows), 0 when off.
+ * @brief CONTRACT_IO OP_VOLTAGE read: the voltage last set, from its code (the 10-bit rounding shows); 0 when off.
+ * @param c    Driver context
+ * @param args Pin (channel)
+ * @param[out] out Reply: pin and voltage_mV
+ * @return The reply from CMD_REPLY, or a pin error
  ******************************************************************************/
 OP_DECLARE_READ(CONTRACT_IO, OP_VOLTAGE) {
   ERR_TRY(sys_io_pins_check(&c->pins, c->id, args->pin));
@@ -92,8 +112,11 @@ OP_DECLARE_READ(CONTRACT_IO, OP_VOLTAGE) {
 }
 
 /*******************************************************************************
- * CONTRACT_IO : OP_RESET (write)
- * The channel off (Hi-Z), its voltage forgotten.
+ * @brief CONTRACT_IO OP_RESET write: the channel off (Hi-Z), its voltage forgotten.
+ * @param c    Driver context
+ * @param args Pin (channel)
+ * @param[out] out Unused
+ * @return NULL on success, else a pin or I2C error
  ******************************************************************************/
 OP_DECLARE_WRITE(CONTRACT_IO, OP_RESET) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
@@ -110,8 +133,11 @@ SYS_IO_PINS_HANDLERS
 /* ---- Lifecycle ---- */
 
 /*******************************************************************************
- * CONTRACT_SYS_DEVICE : OP_RESET (write)
- * Both channels off (Hi-Z), their voltages forgotten.
+ * @brief CONTRACT_SYS_DEVICE OP_RESET write: both channels off (Hi-Z), their voltages forgotten.
+ * @param c    Driver context
+ * @param args Unused
+ * @param[out] out Unused
+ * @return NULL on success, else the I2C error
  ******************************************************************************/
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   ERR_TRY(chip_set_power(c, 0));
@@ -120,16 +146,32 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return NULL;
 }
 
-// Both outputs Hi-Z; on_mask is kept for resume.
+/**
+ * @brief Suspends: both outputs Hi-Z; on_mask is kept for resume.
+ * @param c Driver context
+ * @return NULL on success, else the I2C error
+ */
 static err_h suspend(dac_t* c) {
   return chip_set_power(c, 0);
 }
 
-// The channels that were on come back at their last code.
+/**
+ * @brief Resumes: the channels that were on come back at their last code.
+ * @param c Driver context
+ * @return NULL on success, else the I2C error
+ */
 static err_h resume(dac_t* c) {
   return chip_set_power(c, c->on_mask);
 }
 
+/**
+ * @brief Creates the device: checks the I2C address (0x48..0x4B), inits the pin table, attaches to the I2C bus at
+ * 400 kHz, sets gain 1x with VDD as the reference on both channels, then powers both down (Hi-Z).
+ * @param id  Device ID
+ * @param c   Driver context
+ * @param cfg Config: I2C bus device and 7-bit address
+ * @return NULL on success, else ERR_RANGE for a bad address, or the I2C error
+ */
 static err_h create(uint8_t id, dac_t* c, const dac53202_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->i2c_addr, 0x48, 0x4B);
   c->id = id;
@@ -140,6 +182,7 @@ static err_h create(uint8_t id, dac_t* c, const dac53202_cfg_t* cfg) {
   return chip_set_power(c, 0);  // Hi-Z until a voltage is set
 }
 
+/** @brief Op table: the device's reset, and the IO contract rows (voltage, voltages, reset, pins). */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY(CONTRACT_IO, OP_VOLTAGE),

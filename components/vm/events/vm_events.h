@@ -1,22 +1,19 @@
-#pragma once
-
-#include "sys_event.h"
-#include "vm_id.h"
-
-/*
- * Events of the VM (module MODULE_ID_VM, lane SYS): what happened to the program and its supervisor, for the app, the
- * screen and the modules that keep something of the program. Source = 0 (the board's one VM).
+/**
+ * @file vm_events.h
+ * @brief Events of the VM (module MODULE_ID_VM, lane SYS): what happened to the program and its supervisor, for the
+ * app, the screen and the modules that keep something of the program. Source = 0 (the board's one VM).
  *
  * All are published with SYS_EVENT_PUBLISH_DEFER: the mode changes under the VM's critical section, on the router's
- * task or the VM's, and the watchdog samples on the board timers' task, so no listener runs there, and a listener may call
- * the VM's API. Deferred, they reach a listener some time after: none of them is the program's logic. The program does
+ * task or the VM's, and the watchdog samples on the board timers' task, so no listener runs there, and a listener
+ * may call the VM's API. Deferred, they reach a listener some time after: none of them is the program's logic. The program does
  * not read the VM's own events (its first pass is a flag of the VM, its signals are its variables); the VM's queue
  * hears them like any other, an ON_EVENT block need not match them.
  *
  *   STATE:     the run mode seen from outside changed; channel = the new mode (vm_run_mode_e), `cause` why
  *              (vm_event_cause_e). Only STOPPED, RUNNING, FROZEN, SCAN, BLOCK: a STEP counts as SCAN, a BLOCK_STEP as
- *              BLOCK (each NEXT would be two). Sampled by the VM task between passes, so a mode held for less than its
- *              idle tick (10 ms) may not be seen. STOPPED only once the pass let go of every VM handle
+ *              BLOCK (each NEXT would be two). Sampled by the VM task between passes, so a mode held for less than one
+ *              tick (1 ms at CONFIG_FREERTOS_HZ=1000) may not be seen.
+ *              STOPPED only once the pass let go of every VM handle
  *   LOADED:    the program was replaced or reset (OPEN, RESET); `gen` counts the loads since the start. Who keeps
  *              object or block IDs of the program drops them
  *   HUNG:      block (channel) ran longer than CONFIG_VM_EXEC_BLOCK_WD_MS; once per episode (ERR_VM_EXEC_BLOCK_HUNG)
@@ -26,6 +23,12 @@
  * the device's policy reports. NOTIFY: the app and the screen learn of a stop or a hung block without asking STATUS;
  * LOADED only drives code.
  */
+
+#pragma once
+
+#include "sys_event.h"
+#include "vm_id.h"
+/** @brief The VM's events: one X(P, NAME, code, flags, payload) row per event (the notes above). */
 #define VM_EVENTS(X, P)                                             \
   X(P, STATE,     0x01, SYS_EVENT_NOTIFY, { uint8_t cause; })       \
   X(P, LOADED,    0x02, 0,                { uint16_t gen; })        \

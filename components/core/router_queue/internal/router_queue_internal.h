@@ -1,7 +1,10 @@
-#pragma once
+/**
+ * @file router_queue_internal.h
+ * @brief Between router_queue.c (the queue, the port) and router_request.c (this board's calls). Not on the public
+ * include path.
+ */
 
-/* Between router_queue.c (the queue, the port) and router_request.c (this board's calls). Not on the public include
-   path. */
+#pragma once
 
 #include <stdint.h>
 

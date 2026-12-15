@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_slots.c
+ * @brief The device slots of the registry: a static table indexed by the device ID, each slot with its own lock, its
+ * flags, its generation, its resources and its dependency masks; the getters, setters and locks the registry uses.
+ */
+
 #include "sys_device_slots_internal.h"
 
 #include <stddef.h>
@@ -14,12 +20,12 @@ _Static_assert(SYS_DEVICE_COUNT <= 64, "a dependency mask has one bit per slot")
 /**
  * @brief One device of the registry. The slots are a static array indexed by the device ID, so a slot never moves
  * and its lock never goes away: a call that waits for the lock of a slot whose device was removed finds it not
- * installed. CREATE holds `lock` while create() runs and sets `installed` last, so a reader without `lock`
+ * installed. CREATE holds `lock` while create() runs and sets `F_INSTALLED` last, so a reader without `lock`
  * (sys_device_use, a sweep) never sees a half-made device. A device that takes calls is installed and not suspended.
  * `flags` and `gen` are written by the holder of `lock` only, with atomic stores (release), and read without a lock
- * (acquire): what a reader sees installed has its `type` and `instance`. `removing` is set under the table lock as
- * well, in one critical section with the check of `used_by`. The fields from `type` on are a device's and are cleared
- * when it is removed; the ones before it are the slot's and stay.
+ * (acquire): what a reader sees installed has its `type` and `instance`. `F_REMOVING` in `flags` is set under the table
+ * lock as well, in one critical section with the check of `used_by`. The fields from `type` on are a device's and are
+ * cleared when it is removed; the ones before it are the slot's and stay.
  */
 typedef struct {
   StaticSemaphore_t lock_buf;  /**< Storage of `lock`, made once at boot */
@@ -43,41 +49,67 @@ typedef struct {
 #define F_REMOTE    0x08u /**< On another board: `instance` is where, its calls go through the remote hook */
 #define F_REMOVING  0x10u /**< REMOVE found no user and goes on: no device can declare it uses this one */
 
-static sys_device_slot_t s_slots[SYS_DEVICE_COUNT];  // zero at the start (.bss)
+/** @brief The device table: one slot per device ID; zero at the start (.bss). */
+static sys_device_slot_t s_slots[SYS_DEVICE_COUNT];
 
-/* Guards `uses`, `used_by` and the setting of `removing`. A critical section: a few bit operations, nothing that
+/* Guards `uses`, `used_by` and the setting of F_REMOVING. A critical section: a few bit operations, nothing that
  * waits, allocates or builds an error inside; taken after the lock of a slot. */
 static portMUX_TYPE s_table_lock = portMUX_INITIALIZER_UNLOCKED;
 
+/** @brief Enters the table's critical section (s_table_lock). */
 static void table_lock(void) {
   portENTER_CRITICAL(&s_table_lock);
 }
 
+/** @brief Leaves the table's critical section (s_table_lock). */
 static void table_unlock(void) {
   portEXIT_CRITICAL(&s_table_lock);
 }
 
-/* The locks are made before app_main, like the static objects of utils.h (U_MUTEX_DEFINE). */
+/**
+ * @brief Creates the mutex of every slot. Runs as a constructor, before app_main, like the static objects of utils.h
+ * (U_MUTEX_DEFINE).
+ */
 __attribute__((constructor)) static void slots_init(void) {
   for (uint32_t i = 0; i < SYS_DEVICE_COUNT; i++) {
     s_slots[i].lock = xSemaphoreCreateMutexStatic(&s_slots[i].lock_buf);
   }
 }
 
+/**
+ * @brief Whether the calling task holds the lock of a slot.
+ * @param[in] s The slot
+ * @return true when the lock's holder is this task
+ */
 static bool held_by_me(const sys_device_slot_t* s) {
   return xSemaphoreGetMutexHolder(s->lock) == xTaskGetCurrentTaskHandle();
 }
 
+/**
+ * @brief The slot of `id`, for a read of its atomics.
+ * @param[in] id Device ID
+ * @return The slot, NULL past SYS_DEVICE_COUNT
+ */
 static const sys_device_slot_t* slot_or_null(uint8_t id) {
   return id < SYS_DEVICE_COUNT ? &s_slots[id] : NULL;
 }
 
-// The flags of slot `id`, 0 past the table. Acquire: a slot seen installed has its type and instance.
+/**
+ * @brief The flags of slot `id`, read with acquire ordering: a slot seen installed has its type and instance.
+ * @param[in] id Device ID
+ * @return The F_* bits, 0 past the table
+ */
 static uint8_t flags_of(uint8_t id) {
   return id < SYS_DEVICE_COUNT ? __atomic_load_n(&s_slots[id].flags, __ATOMIC_ACQUIRE) : 0u;
 }
 
-// Only the holder of the slot's lock changes its flags, so its own read of them and the store make no race.
+/**
+ * @brief Sets and clears F_* bits of a slot, with release ordering. Only the holder of the slot's lock changes its
+ * flags, so its own read of them and the store make no race.
+ * @param[in,out] s     The slot
+ * @param[in]     set   Bits to set
+ * @param[in]     clear Bits to clear (applied before `set`)
+ */
 static void flags_set(sys_device_slot_t* s, uint8_t set, uint8_t clear) {
   __atomic_store_n(&s->flags, (uint8_t)((s->flags & ~clear) | set), __ATOMIC_RELEASE);
 }
@@ -264,8 +296,13 @@ sys_device_res_t* sys_device_slot_res_pop(uint8_t id) {
   return res;
 }
 
-// Whether device `from` uses device `to`, itself or through the devices it uses. The table lock is held: at most one
-// step per slot, a few bit operations each.
+/**
+ * @brief Whether device `from` uses device `to`, itself or through the devices it uses. The table lock is held: at
+ * most one step per slot, a few bit operations each.
+ * @param[in] from The device that may use `to`
+ * @param[in] to   The device it may reach
+ * @return true when `from` reaches `to` through the uses
+ */
 static bool uses_reach(uint8_t from, uint8_t to) {
   uint64_t seen = 0;
   uint64_t todo = 1ULL << from;

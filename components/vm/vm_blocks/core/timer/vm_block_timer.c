@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_timer.c
+ * @brief The TIMER block (VM_BLK_TIMER): IEC TON, TOF and TP timers (with optional output inversion).
+ */
 #include <string.h>
 #include "vm_blocks.h"
 #include "vm_time_unit.h"
@@ -15,30 +19,33 @@
  *  Time base is load-configurable: ms (0), s (1), min (2), hr (3).
  */
 
+/** @brief Operating mode of a TIMER block. */
 typedef enum {
-  VM_TIMER_TON      = 0,  // The output turns on after the preset time
-  VM_TIMER_TOF      = 1,  // The output turns off after the preset time
-  VM_TIMER_TP       = 2,  // The output is on for the preset time
-  VM_TIMER_TON_INV  = 3,  // On-delay with the output inverted
-  VM_TIMER_TOF_INV  = 4,  // Off-delay with the output inverted
-  VM_TIMER_TP_INV   = 5,  // Pulse with the output inverted
+  VM_TIMER_TON      = 0,  /**< The output turns on after the preset time */
+  VM_TIMER_TOF      = 1,  /**< The output turns off after the preset time */
+  VM_TIMER_TP       = 2,  /**< The output is on for the preset time */
+  VM_TIMER_TON_INV  = 3,  /**< On-delay with the output inverted */
+  VM_TIMER_TOF_INV  = 4,  /**< Off-delay with the output inverted */
+  VM_TIMER_TP_INV   = 5,  /**< Pulse with the output inverted */
   VM_TIMER_MODE_CNT = 6,
 } vm_timer_mode_e;
 
-#define VM_TIMER_F_INITIALIZED (1u << 0)
-#define VM_TIMER_F_RUNNING     (1u << 1)
-#define VM_TIMER_F_PREV_IN     (1u << 2)
-#define VM_TIMER_F_INVERTED    (1u << 3)
+/** @brief Option and runtime state flags for vm_block_timer_data_t::flags. */
+#define VM_TIMER_F_INITIALIZED (1u << 0)  /**< At least one scan has executed */
+#define VM_TIMER_F_RUNNING     (1u << 1)  /**< Timer is actively counting */
+#define VM_TIMER_F_PREV_IN     (1u << 2)  /**< Enable state on the previous scan */
+#define VM_TIMER_F_INVERTED    (1u << 3)  /**< Invert Q output (app-configured) */
 
+/** @brief The state of a TIMER block: mode, time base, preset, start timestamp and elapsed time. */
 typedef struct __attribute__((aligned(8))) {
-  uint8_t  mode;  // How the timer behaves: on-delay, off-delay or pulse, and their inverted versions
-  uint8_t  flags;  // Option bits: only the inverted-output bit (VM_TIMER_F_INVERTED, 0x08) is set by the app
-  uint8_t  time_base;  // Unit of the preset and of the elapsed time
-  uint8_t  _pad1;
-  uint32_t _pad2;
-  uint32_t pt;
-  uint64_t start_ms;
-  uint32_t elapsed;
+  uint8_t  mode;       /**< Timer behavior: on-delay, off-delay or pulse, and their inverted versions */
+  uint8_t  flags;      /**< Option/runtime bits; only VM_TIMER_F_INVERTED (0x08) is set by the app */
+  uint8_t  time_base;  /**< Unit of the preset and of the elapsed time (vm_timer_unit_e) */
+  uint8_t  _pad1;      /**< Padding */
+  uint32_t _pad2;      /**< Padding to 8-byte alignment */
+  uint32_t pt;         /**< Preset time constant used while PT pin is unwired */
+  uint64_t start_ms;   /**< Program timestamp (ms) when timing started */
+  uint32_t elapsed;    /**< Current elapsed time ET in `time_base` units */
 } vm_block_timer_data_t;
 
 _Static_assert(sizeof(vm_block_timer_data_t) == 32, "vm_block_timer_data_t must be 32 bytes");
@@ -48,7 +55,11 @@ _Static_assert(offsetof(vm_block_timer_data_t, start_ms) == 16, "start_ms must b
 _Static_assert(offsetof(vm_block_timer_data_t, elapsed) == 24, "elapsed must be at offset 24");
 
 /**
- * @brief Initialize timer configuration in block custom data.
+ * @brief Initializes timer configuration in block custom data with millisecond units.
+ * @param[out] buffer   Destination buffer of sizeof(vm_block_timer_data_t).
+ * @param[in]  mode     Timer mode (vm_timer_mode_e).
+ * @param[in]  pt       Preset time in milliseconds.
+ * @param[in]  inverted true to invert the Q output.
  */
 static inline void vm_block_timer_init_data(void* buffer, vm_timer_mode_e mode, uint32_t pt, bool inverted) {
   const vm_block_timer_data_t data = {
@@ -60,6 +71,14 @@ static inline void vm_block_timer_init_data(void* buffer, vm_timer_mode_e mode, 
   memcpy(buffer, &data, sizeof(data));
 }
 
+/**
+ * @brief Initializes timer configuration in block custom data with an explicit time unit.
+ * @param[out] buffer   Destination buffer of sizeof(vm_block_timer_data_t).
+ * @param[in]  mode     Timer mode (vm_timer_mode_e).
+ * @param[in]  unit     Time unit (vm_timer_unit_e).
+ * @param[in]  pt       Preset time in `unit` units.
+ * @param[in]  inverted true to invert the Q output.
+ */
 static inline void vm_block_timer_init_data_ex(void* buffer, vm_timer_mode_e mode, vm_timer_unit_e unit, uint32_t pt, bool inverted) {
   const vm_block_timer_data_t data = {
       .mode = (uint8_t)mode,
@@ -70,16 +89,25 @@ static inline void vm_block_timer_init_data_ex(void* buffer, vm_timer_mode_e mod
   memcpy(buffer, &data, sizeof(data));
 }
 
+/** @brief The inputs of the TIMER block. */
 typedef enum vm_in_timer_e {
-  VM_IN_TIMER_PT = 0,  // The preset time, in the chosen time unit.
+  VM_IN_TIMER_PT = 0,  /**< The preset time, in the chosen time unit */
 } vm_in_timer_e;
 
+/** @brief The outputs of the TIMER block. */
 typedef enum vm_out_timer_e {
-  VM_OUT_TIMER_ET = 0,  // Time elapsed, in the chosen time unit.
+  VM_OUT_TIMER_ET = 0,  /**< Time elapsed, in the chosen time unit */
 } vm_out_timer_e;
 
 #include <string.h>
 
+/**
+ * @brief Updates `d->elapsed` from `now - d->start_ms` (clamped at `pt`) and checks if preset `pt` has elapsed.
+ * @param[in,out] d   Timer state.
+ * @param[in]     pt  Preset time in `d->time_base` units.
+ * @param[in]     now Current program time in milliseconds.
+ * @return true when elapsed >= pt.
+ */
 static bool vm_timer_elapsed(vm_block_timer_data_t* d, uint32_t pt, uint64_t now) {
   const uint64_t scale = vm_timer_unit_scale_ms(d->time_base);
   const uint64_t pt_ms_total = (uint64_t)pt * scale;
@@ -92,13 +120,25 @@ static bool vm_timer_elapsed(vm_block_timer_data_t* d, uint32_t pt, uint64_t now
   return false;
 }
 
+/**
+ * @brief Starts the timer running from timestamp `now` with elapsed reset to 0.
+ * @param[in,out] d   Timer state.
+ * @param[in]     now Current program time in milliseconds.
+ */
 static void vm_timer_start(vm_block_timer_data_t* d, uint64_t now) {
   d->flags |= VM_TIMER_F_RUNNING;
   d->start_ms = now;
   d->elapsed = 0;
 }
 
-/* Pure state transition: no accessors, outputs, clock reads, or diagnostics. */
+/**
+ * @brief Pure IEC timer state transition (TON/TOF/TP + inversion): no accessors, outputs, clock reads or diagnostics.
+ * @param[in,out] d      Timer state.
+ * @param[in]     in_val Current enable state.
+ * @param[in]     pt     Preset time in `d->time_base` units.
+ * @param[in]     now    Current program time in milliseconds.
+ * @return Resulting Q state (after optional inversion).
+ */
 static bool vm_timer_step(vm_block_timer_data_t* d, bool in_val, uint32_t pt, uint64_t now) {
   const bool first_scan = !(d->flags & VM_TIMER_F_INITIALIZED);
   const bool prev_in = (d->flags & VM_TIMER_F_PREV_IN) != 0;
@@ -189,14 +229,22 @@ static bool vm_timer_step(vm_block_timer_data_t* d, bool in_val, uint32_t pt, ui
   return q;
 }
 
+/**
+ * @brief Load-time check: timer mode and time base are in range.
+ * @param[in] b The block.
+ * @return true when the state is valid.
+ */
 static bool vm_verify_timer(vm_block_h b) {
   vm_block_timer_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
   return d.mode < VM_TIMER_MODE_CNT && d.time_base < VM_TIMER_UNIT_CNT;
 }
 
-/* EN is the timer's input. A disabled pass still runs the step with a false signal, so TOF and TP finish on their own,
-   while TON resets. Q is ENO, held as a level; ET is a value write. */
+/**
+ * @brief The TIMER run function: EN is the timer's input; disabled passes still step with `in_val = false` so TOF and
+ * TP complete while TON resets. Drives ENO = Q and writes ET if wired.
+ * @param[in] b The block.
+ */
 static void vm_blk_timer(vm_block_h b) {
   vm_block_timer_data_t state;
   memcpy(&state, vm_block_get_custom_data(b), sizeof(state));

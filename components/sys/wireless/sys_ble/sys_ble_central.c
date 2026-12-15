@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble_central.c
+ * @brief The outgoing BLE central link to another runIT board, and the scan for boards (sys_ble_central): connect,
+ *        discover, subscribe, reconnect, framed TX and RX.
+ */
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,6 +30,7 @@
 #define CONN_ITVL_MAX           24u      // 30 ms
 #define CONN_TIMEOUT_UNITS      256u     // 2.56 s supervision timeout
 
+/** @brief A board a scan found: its address, its signal and its name (NUL-terminated, cut to SCAN_NAME_MAX). */
 typedef struct {
   uint8_t addr_type;
   uint8_t addr[6];
@@ -32,6 +38,10 @@ typedef struct {
   char name[SCAN_NAME_MAX];
 } scan_peer_t;
 
+/**
+ * @brief The central link and the scan: the state of the one outgoing link and of the scan. The scan fields and the
+ * link fields are guarded by g_ble_lock; the GATT handles are used by the host task.
+ */
 static struct {
   bool synced;
   uint8_t own_addr_type;
@@ -72,18 +82,29 @@ static struct {
   void* ctx;
 } s_cl = {.mtu = BLE_ATT_MTU_DFLT};
 
-static uint8_t s_cl_item[CMD_FRAME_MAX];   // BLE task only
-static uint8_t s_cl_pkt[BLE_ATT_MTU_MAX];  // BLE task only
+/** @brief The item the BLE task is sending on the central link (BLE task only). */
+static uint8_t s_cl_item[CMD_FRAME_MAX];
+/** @brief One packet of s_cl_item (BLE task only). */
+static uint8_t s_cl_pkt[BLE_ATT_MTU_MAX];
+/** @brief Whether the current central send failure streak has been reported (BLE task only). */
 static bool s_cl_tx_err_reported;
 
+/** @brief Takes g_ble_lock. */
 static void lock(void) {
   xSemaphoreTake(g_ble_lock, portMAX_DELAY);
 }
 
+/** @brief Gives g_ble_lock back. */
 static void unlock(void) {
   xSemaphoreGive(g_ble_lock);
 }
 
+/**
+ * @brief The ticks left until `at`.
+ * @param[in] pending Whether something is due at all
+ * @param[in] at      The tick it is due at
+ * @return 0 when `at` has passed, portMAX_DELAY when nothing is due (`pending` false), else the ticks left.
+ */
 static TickType_t until(bool pending, TickType_t at) {
   const TickType_t left = at - xTaskGetTickCount();
   return !pending ? portMAX_DELAY : (int32_t)left > 0 ? left : 0;
@@ -106,6 +127,12 @@ void sys_ble_central_on_sync(uint8_t own_addr_type, uint16_t adv_service) {
  * Scan (BLE_OP_SCAN)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Whether an advertisement carries the 16-bit service UUID.
+ * @param[in] fields The parsed advertisement fields
+ * @param[in] uuid  The service UUID
+ * @return true when it is listed.
+ */
 static bool has_adv_service(const struct ble_hs_adv_fields* fields, uint16_t uuid) {
   for (uint8_t i = 0; i < fields->num_uuids16; i++) {
     if (fields->uuids16[i].value == uuid) {
@@ -115,6 +142,13 @@ static bool has_adv_service(const struct ble_hs_adv_fields* fields, uint16_t uui
   return false;
 }
 
+/**
+ * @brief NimBLE's scan callback: records each board that advertises the board's service (strongest signal kept, one
+ * entry per address, up to SCAN_MAX_PEERS); at the end of the scan the link is wanted again (reconnect).
+ * @param[in] event The GAP event: a discovery or the end of the scan
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int scan_gap_event(struct ble_gap_event* event, void* arg) {
   (void)arg;
   if (event->type == BLE_GAP_EVENT_DISC) {
@@ -235,10 +269,18 @@ err_h sys_ble_scan_read(cmd_out_t* out) {
  * Central GATT discovery & subscription (host task)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Ends a central connection that failed (its discovery or its subscription); the link reconnects later.
+ * @param[in] conn The connection handle
+ */
 static void central_fail(uint16_t conn) {
   (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
+/**
+ * @brief The central link is ready (discovered and subscribed): reports UP to the hook, once per connection.
+ * @param[in] conn The connection handle
+ */
 static void mark_ready(uint16_t conn) {
   xSemaphoreTake(g_ble_calls, portMAX_DELAY);
   lock();
@@ -259,6 +301,14 @@ static void mark_ready(uint16_t conn) {
   sys_ble_wake();
 }
 
+/**
+ * @brief Result of the telemetry CCCD subscription. A failure is logged; the link is ready either way.
+ * @param[in] conn  The connection handle
+ * @param[in] error The NimBLE result
+ * @param[in] attr  Unused
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int on_sub_telem(uint16_t conn, const struct ble_gatt_error* error, struct ble_gatt_attr* attr, void* arg) {
   (void)attr;
   (void)arg;
@@ -269,6 +319,15 @@ static int on_sub_telem(uint16_t conn, const struct ble_gatt_error* error, struc
   return 0;
 }
 
+/**
+ * @brief Result of the session CCCD subscription. A failure ends the connection; a success subscribes the telemetry
+ * characteristic when there is one, else the link is ready.
+ * @param[in] conn  The connection handle
+ * @param[in] error The NimBLE result
+ * @param[in] attr  Unused
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int on_sub_session(uint16_t conn, const struct ble_gatt_error* error, struct ble_gatt_attr* attr, void* arg) {
   (void)attr;
   (void)arg;
@@ -290,6 +349,11 @@ static int on_sub_session(uint16_t conn, const struct ble_gatt_error* error, str
   return 0;
 }
 
+/**
+ * @brief Writes the session characteristic's CCCD to subscribe to its notifications. Ends the connection when the CCCD
+ * is unknown or the write fails.
+ * @param[in] conn The connection handle
+ */
 static void subscribe_session(uint16_t conn) {
   lock();
   const uint16_t session_cccd = (s_cl.connected && s_cl.conn == conn) ? s_cl.session_cccd : 0u;
@@ -304,6 +368,15 @@ static void subscribe_session(uint16_t conn) {
   }
 }
 
+/**
+ * @brief Descriptor discovery in the telemetry characteristic: keeps the CCCD handle; at the end, subscribes the session.
+ * @param[in] conn           The connection handle
+ * @param[in] error          The NimBLE result
+ * @param[in] chr_val_handle The characteristic's value handle (unused)
+ * @param[in] dsc            The descriptor found, NULL at the end
+ * @param[in] arg            Unused
+ * @return 0.
+ */
 static int on_disc_telem_dsc(uint16_t conn, const struct ble_gatt_error* error, uint16_t chr_val_handle,
                              const struct ble_gatt_dsc* dsc, void* arg) {
   (void)chr_val_handle;
@@ -322,6 +395,16 @@ static int on_disc_telem_dsc(uint16_t conn, const struct ble_gatt_error* error, 
   return 0;
 }
 
+/**
+ * @brief Descriptor discovery in the session characteristic: keeps the CCCD handle; at the end, discovers the telemetry
+ * characteristic's descriptors when there is one, else subscribes the session.
+ * @param[in] conn           The connection handle
+ * @param[in] error          The NimBLE result
+ * @param[in] chr_val_handle The characteristic's value handle (unused)
+ * @param[in] dsc            The descriptor found, NULL at the end
+ * @param[in] arg            Unused
+ * @return 0.
+ */
 static int on_disc_session_dsc(uint16_t conn, const struct ble_gatt_error* error, uint16_t chr_val_handle,
                                const struct ble_gatt_dsc* dsc, void* arg) {
   (void)chr_val_handle;
@@ -356,6 +439,15 @@ static int on_disc_session_dsc(uint16_t conn, const struct ble_gatt_error* error
   return 0;
 }
 
+/**
+ * @brief Characteristic discovery in the service: records the session and telemetry value handles; at the end,
+ * discovers the session characteristic's descriptors.
+ * @param[in] conn  The connection handle
+ * @param[in] error The NimBLE result
+ * @param[in] chr   The characteristic found, NULL at the end
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int on_disc_chr(uint16_t conn, const struct ble_gatt_error* error, const struct ble_gatt_chr* chr, void* arg) {
   (void)arg;
   if (error->status == 0 && chr != NULL) {
@@ -397,6 +489,14 @@ static int on_disc_chr(uint16_t conn, const struct ble_gatt_error* error, const 
   return 0;
 }
 
+/**
+ * @brief Service discovery of the peer's service: records its handle range; at the end, discovers its characteristics.
+ * @param[in] conn  The connection handle
+ * @param[in] error The NimBLE result
+ * @param[in] svc   The service found, NULL at the end
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int on_disc_svc(uint16_t conn, const struct ble_gatt_error* error, const struct ble_gatt_svc* svc, void* arg) {
   (void)arg;
   if (error->status == 0 && svc != NULL) {
@@ -424,6 +524,14 @@ static int on_disc_svc(uint16_t conn, const struct ble_gatt_error* error, const 
   return 0;
 }
 
+/**
+ * @brief MTU exchange done: keeps the MTU (at least the default) and discovers the peer's service by its UUID.
+ * @param[in] conn  The connection handle
+ * @param[in] error The NimBLE result
+ * @param[in] mtu   The MTU the exchange gave
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int on_mtu(uint16_t conn, const struct ble_gatt_error* error, uint16_t mtu, void* arg) {
   (void)arg;
   lock();
@@ -448,6 +556,14 @@ static int on_mtu(uint16_t conn, const struct ble_gatt_error* error, uint16_t mt
  * Central GAP events (host task)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief NimBLE's GAP callback of the central link: a connect (the MTU exchange starts, or the link is dropped when it is
+ * no longer wanted), a failed connect or a disconnect (reconnect later), a notification, the MTU, and a connection
+ * update request (its interval is kept at least CONN_ITVL_MIN).
+ * @param[in] event The GAP event
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int central_gap_event(struct ble_gap_event* event, void* arg) {
   (void)arg;
   switch (event->type) {
@@ -654,6 +770,11 @@ void sys_ble_central_close(void* ctx) {
   }
 }
 
+/**
+ * @brief Whether a frame that may be lost (CMD_SEND_SPARE) is refused on the central link's TX buffer: half of its
+ * frames are kept for what may not be lost (the same rule as sys_ble_send).
+ * @return true when the spare frame is refused.
+ */
 static bool spare_refused(void) {
   const uint32_t frames = s_cl.tx_size / (CMD_FRAME_MAX + 8u);
   UBaseType_t waiting = 0;
@@ -703,6 +824,14 @@ TickType_t sys_ble_central_wait(void) {
   return w;
 }
 
+/**
+ * @brief Writes one packet of s_cl_pkt to the peer without a response; again while NimBLE has no buffer and the link is
+ * the same (BLE task only).
+ * @param[in] conn       The connection handle
+ * @param[in] val_handle The value handle of the session characteristic
+ * @param[in] len        The packet's bytes, fragment header included
+ * @return true when NimBLE took it; false when it cannot go.
+ */
 static bool central_write_pkt(uint16_t conn, uint16_t val_handle, uint32_t len) {
   int rc;
   while ((rc = ble_gattc_write_no_rsp_flat(conn, val_handle, s_cl_pkt, (uint16_t)len)) == BLE_HS_ENOMEM) {
@@ -724,6 +853,13 @@ static bool central_write_pkt(uint16_t conn, uint16_t val_handle, uint32_t len) 
   return rc == 0;
 }
 
+/**
+ * @brief Sends the item in s_cl_item as framed packets to the peer (BLE task only).
+ * @param[in] conn       The connection handle
+ * @param[in] val_handle The value handle of the session characteristic
+ * @param[in] room       A packet's bytes: the MTU less the ATT header
+ * @param[in] len        The item's length in bytes
+ */
 static void central_send_item(uint16_t conn, uint16_t val_handle, uint16_t room, uint32_t len) {
   const uint32_t chunk = room - 1u;
   uint8_t count = 0;

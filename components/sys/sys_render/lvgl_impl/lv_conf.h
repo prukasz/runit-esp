@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file lv_conf.h
  * @brief LVGL's configuration for sys_render (LVGL 9.3), the same on the board and on the PC. The
  *        build gives LVGL this file: LV_CONF_INCLUDE_SIMPLE with this folder on the include path
  *        (or LV_CONF_PATH), and LV_KCONFIG_IGNORE (the sdkconfig's LVGL menu is not used).

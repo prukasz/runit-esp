@@ -1,3 +1,8 @@
+/**
+ * @file sys_log.c
+ * @brief Log output and error records: the ESP_LOG hook that sends lines to LOGS, the error history and the send of
+ * error records to ERRORS. The options are read and written as one atomic word.
+ */
 #include "sys_log.h"
 
 #include <string.h>
@@ -20,6 +25,7 @@ _Static_assert(sizeof(sys_log_cfg_t) <= sizeof(uint32_t), "the options must fit 
 _Static_assert(CONFIG_LOG_DEFAULT_LEVEL <= LEVEL_MAX, "the default log level is above the compile-time ceiling");
 _Static_assert(ERR_RECORD_MAX <= CMD_DATA_MAX, "an error record must fit a frame");
 
+/** @brief The module's state: the options, the console hook, the history cursor and a line part in progress. */
 static struct {
   portMUX_TYPE lock;  // protects s_history, history_next, history_count and part
   union {
@@ -39,14 +45,21 @@ static struct {
     .cfg = {.level = CONFIG_LOG_DEFAULT_LEVEL, .mirror_serial = 0, .trace_errors = 1},
 };
 
-// The last error records, the oldest overwritten; under s_log.lock. Kept apart from s_log, whose lock and initialized
-// options stay in internal RAM, so that the records go to PSRAM.
+/**
+ * @brief The last error records, the oldest overwritten; under s_log.lock. Kept apart from s_log, whose lock and
+ * initialized options stay in internal RAM, so that the records go to PSRAM.
+ */
 static struct {
   uint8_t bytes[ERR_RECORD_MAX];
   uint8_t len;
 } s_history[CONFIG_SYS_LOG_ERRORS_KEPT] U_PSRAM_BSS;
 
-// Removes ANSI colour sequences (ESC [ ... letter) and trailing CR/LF in place.
+/**
+ * @brief Removes ANSI colour sequences (ESC [ ... letter) and trailing CR/LF in place.
+ * @param[in,out] s   The line
+ * @param[in]     len Its length
+ * @return The length of the cleaned line
+ */
 static size_t clean_line(char* s, size_t len) {
   size_t out = 0;
   for (size_t i = 0; i < len; i++) {
@@ -68,20 +81,36 @@ static size_t clean_line(char* s, size_t len) {
  * The ports: the log lines out (LOGS), the error records out and in (ERRORS)
  * ------------------------------------------------------------------------- */
 
+/** @brief Set while this task sends a line or a record: what it logs or reports meanwhile is dropped. */
 static __thread bool s_sending;  // this task is sending a line or a record: what it logs or reports meanwhile is dropped
 
-// Another board's record: passed on to every port linked from ERRORS but the one it came from.
+/**
+ * @brief Another board's record: passed on to every port linked from ERRORS but the one it came from.
+ * @param[in] self  The port it arrived on (ERRORS)
+ * @param[in] from  The port it came from
+ * @param[in] flags The packet's flags
+ * @param[in] data  The record
+ * @param[in] len   Its length
+ */
 static void errors_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                       uint32_t len) {
   data_matrix_send_except(self, from, flags, data, len);
 }
 
+/** @brief The LOGS port: the log lines as text, out only. */
 static data_matrix_port_t s_logs = {.id = DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_LOG)};
+/** @brief The ERRORS port: this board's records out (urgent), other boards' in (errors_in). */
 static data_matrix_port_t s_errors = {.id = DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_ERRORS),
                                       .in = errors_in};
 
-// Sends `packet`, its data already after CMD_HEAD free bytes: writes [hdr PUSH, key] there, NOWAIT (a full line drops
-// it: waiting or reporting it would loop).
+/**
+ * @brief Sends `packet` without waiting: its data is already written after the CMD_HEAD bytes of room for the header,
+ * which gets [hdr PUSH, key]. A full port drops it: waiting or reporting it would loop.
+ * @param[in]     port   The port to send to
+ * @param[in]     urgent The urgency flag: CMD_SEND_URGENT, or 0
+ * @param[in,out] packet The frame: header room, then the data
+ * @param[in]     len    The data's length
+ */
 static void push(data_matrix_port_t* port, uint8_t urgent, uint8_t* packet, uint32_t len) {
   cmd_push_head(packet, (uint8_t)port->id, urgent);
   s_sending = true;
@@ -89,6 +118,10 @@ static void push(data_matrix_port_t* port, uint8_t urgent, uint8_t* packet, uint
   s_sending = false;
 }
 
+/**
+ * @brief Reads the options in force with one atomic word load.
+ * @return A copy of the options
+ */
 static sys_log_cfg_t read_cfg(void) {
   const union {
     uint32_t word;
@@ -97,9 +130,13 @@ static sys_log_cfg_t read_cfg(void) {
   return now.cfg;
 }
 
-// A line written in parts, its start with no end (the Wi-Fi driver writes "I (t) wifi:", then the message): a short
-// start is kept, and the rest the same task writes next comes after it, so the line goes out whole. Gives the line's
-// length now, 0 when it was kept.
+/**
+ * @brief Joins a line written in parts: a start with no end (the Wi-Fi driver writes "I (t) wifi:", then the message)
+ * is kept, and the rest the same task writes next comes after it, so the line goes out whole.
+ * @param[in,out] line The line as written; it is rewritten when joined
+ * @param[in]     len  Its length
+ * @return The line's length to send now, 0 when it was kept
+ */
 static size_t join_part(char* line, size_t len) {
   const TaskHandle_t me = xTaskGetCurrentTaskHandle();
   const bool start = line[len - 1u] != '\n' && len < PART_MAX;
@@ -121,6 +158,13 @@ static size_t join_part(char* line, size_t len) {
   return len;
 }
 
+/**
+ * @brief The ESP_LOG hook: writes the line to the console when mirror_serial is set, and sends it to LOGS when the
+ * scheduler runs, outside an ISR and a send of this task, and LOGS is linked.
+ * @param[in] fmt  The printf format of the line
+ * @param[in] args The format's arguments
+ * @return What the console wrote, or 0 without a console
+ */
 static int log_vprintf(const char* fmt, va_list args) {
   const sys_log_cfg_t cfg = read_cfg();
   va_list copy;
@@ -145,6 +189,10 @@ static int log_vprintf(const char* fmt, va_list args) {
   return ret;
 }
 
+/**
+ * @brief Applies the options: the error-chain trace and the ESP_LOG level of every tag.
+ * @param[in] cfg The options
+ */
 static void apply(const sys_log_cfg_t* cfg) {
   err_log_enable(cfg->trace_errors != 0);
   esp_log_level_set("*", (esp_log_level_t)cfg->level);

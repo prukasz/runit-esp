@@ -1,3 +1,8 @@
+/**
+ * @file crc.h
+ * @brief The board's CRCs (crc.md): the calls, with the chip's implementation behind them (esp/: the ROM's).
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -5,11 +10,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @file crc.h
- * @brief The board's CRCs (CRC.MD): the calls, with the chip's implementation behind them (esp/: the ROM's).
- */
 
 /**
  * @brief CRC-32 (zlib / IEEE, reflected 0xEDB88320) of `len` bytes, going on from `crc`.

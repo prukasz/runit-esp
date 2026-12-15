@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_io.c
+ * @brief The IO device block (VM_BLK_IO): the pins of a device, through the IO contract.
+ */
 #include "vm_block_device.h"
 
 /*
@@ -7,9 +11,9 @@
  *  (->ARG1)  |             |
  *            ---------------
  *
- *  VM_BLK_IO -- the IO contract (SYS_IO_CONTRACT.MD): the pins of a device (ESP GPIO, an expander, a PWM chip). The
- *  operation is in the state (`op`, IO_OP_*); its argument fields are the inputs, the first is the pin. The engine,
- *  the kinds of operation (CHANGE / EDGE / READ), the idle operation and ENO are in vm_block_device.h.
+ *  VM_BLK_IO -- the IO contract (sys_io_contract.md): the pins of a device (ESP GPIO, an expander, a PWM chip). The
+ *  operation is in the state (`op`, CONTRACT_IO_OP_*); its argument fields are the inputs, the first is the pin. The
+ *  engine, the kinds of operation (CHANGE / EDGE / READ), the idle operation and ENO are in vm_block_device.h.
  *
  *  Operation (op)        Inputs               Result   Kind
  *  LEVEL write           pin, level (0 / 1)   -        CHANGE
@@ -36,6 +40,10 @@ _Static_assert(sizeof(CONTRACT_IO_value_OP_LEVEL_t) == 2 && sizeof(CONTRACT_IO_v
                    sizeof(CONTRACT_IO_key_OP_VOLTAGE_t) == 1 && sizeof(CONTRACT_IO_value_OP_VOLTAGE_t) == 5,
                "an IO op's argument struct changed: update the table of the IO block");
 
+/**
+ * @brief The IO operations the block runs: the LEVEL, PWM, MODE and VOLTAGE writes (CHANGE), TOGGLE and RESET (EDGE),
+ * and the LEVEL and VOLTAGE reads.
+ */
 static const vm_dev_op_t k_ops[] = {
     VM_DEV_OP(CONTRACT_IO_OP_LEVEL, VM_DEV_ACT_CHANGE, VM_DEV_R_NONE, 2, VM_DEV_F_U8, VM_DEV_F_B),
     VM_DEV_OP(CONTRACT_IO_OP_TOGGLE, VM_DEV_ACT_EDGE, VM_DEV_R_NONE, 1, VM_DEV_F_U8),

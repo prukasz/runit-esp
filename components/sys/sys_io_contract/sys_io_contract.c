@@ -1,3 +1,8 @@
+/**
+ * @file sys_io_contract.c
+ * @brief The caller's wrappers of the IO contract: prepare, release and the level / voltage reads of a pin. The
+ * declarations are in sys_io_contract.h.
+ */
 #include "sys_io_contract.h"
 
 ERR_MODULE_DEFINE(MODULE_ID_IO, ERR_SYS_IO_MAP)

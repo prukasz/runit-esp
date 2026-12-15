@@ -1,10 +1,12 @@
+/**
+ * @file sys_screen_errors.h
+ * @brief Errors of sys_screen (MODULE_ID_SCREEN): the ID of an object (`id`, 1 .. the table's size; 0 is no
+ * object), a widget's type and its parent (`parent`: the ID of a screen or a widget).
+ */
 #pragma once
 
 #include "errors.h"
 #include "sys_screen_id.h"
-
-/* Errors of sys_screen (MODULE_ID_SCREEN): the ID of an object (`id`, 1 .. the table's size; 0 is no object), a
- * widget's type and its parent (`parent`: the ID of a screen or a widget). */
 
 #define ERR_SYS_SCREEN_MAP(X, M)                                                                                                                                                                 \
   X(M, ERR_SCREEN_ID_OUT_OF_RANGE, 1,  ERR_SEV_MEDIUM,   { uint8_t id; uint8_t max; }) /* an ID outside 1 .. max, the size of the table */                                                       \

@@ -1,3 +1,8 @@
+/**
+ * @file sys_watch_router.c
+ * @brief The watch router handlers: exposes OP_ADD, OP_REMOVE and OP_LIST over sys_watch_internal.h.
+ */
+
 #include "sys_watch_router.h"
 
 #include "kconfig/sys_watch.h"
@@ -25,6 +30,7 @@ ROUTER_READ(WATCH, OP_LIST) {
   return cmd_append(out, list, (uint32_t)count * sizeof(list[0]));
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(WATCH, OP_ADD),
     ROUTER_ENTRY_W(WATCH, OP_REMOVE),

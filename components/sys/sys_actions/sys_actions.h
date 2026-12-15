@@ -1,3 +1,8 @@
+/**
+ * @file sys_actions.h
+ * @brief Stored command records (sys_actions.md): NVS-backed command lists replayed through router_route.
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -12,7 +17,7 @@ extern "C" {
 
 /**
  * @brief Records: lists of router commands stored in NVS under a 32-bit ID,
- * replayed through router_route (SYS_ACTIONS.MD). One store for everything the
+ * replayed through router_route (sys_actions.md). One store for everything the
  * board keeps as commands: the user's actions, the system's settings (log,
  * power), the default commands of each device, the project and the board's profile.
  *
@@ -26,10 +31,12 @@ extern "C" {
  * router_route takes: no seq / flags), 1..CMD_DATA_MAX bytes.
  */
 
-/* The firmware's version of stored records: every record is stored behind it, and one stored by another version is
- * never run (ERR_ACTION_FIRMWARE), the board's profile and project included. Bumped by hand with a change that gives a
- * stored frame another meaning (a module's key, an op, a frame's fields): the profile and the project are then written
- * again from the app. */
+/**
+ * @brief The firmware's version of stored records: every record is stored behind it, and one stored by another version
+ * is never run (ERR_ACTION_FIRMWARE), the board's profile and project included. Bumped by hand with a change that gives
+ * a stored frame another meaning (a module's key, an op, a frame's fields): the profile and the project are then
+ * written again from the app.
+ */
 #define SYS_ACTIONS_FIRMWARE_VERSION 1u
 
 /* ----------------------------------------------------------------------------
@@ -38,8 +45,10 @@ extern "C" {
  * ranges apart.
  * ------------------------------------------------------------------------- */
 
+/** @brief Sentinel record ID meaning "no record". */
 #define SYS_ACTIONS_ID_NONE 0u
 
+/** @brief Record ID classes ([class u8][index u24]). */
 //#ref-defines action_class @alias Action classes @prefix SYS_ACTIONS_CLASS_
 #define SYS_ACTIONS_CLASS_USER    0x00u  //@alias Action @description the app's own actions
 #define SYS_ACTIONS_CLASS_SYSTEM  0x01u  //@alias Settings @description settings of the system modules
@@ -47,8 +56,10 @@ extern "C" {
 #define SYS_ACTIONS_CLASS_PROJECT 0x03u  //@alias Project @description stored project run list and sections
 #define SYS_ACTIONS_CLASS_BOARD   0x04u  //@alias Board @description the board's profile: its buses, ports and devices
 
+/** @brief Packs a class and 24-bit index into a 32-bit record ID. */
 #define SYS_ACTIONS_ID(class, n) ((((uint32_t)(class)) << 24) | ((uint32_t)(n) & 0xFFFFFFu))
 
+/** @brief Well-known system settings record IDs replayed at boot or on demand. */
 //#ref-defines settings_record @alias Settings records @prefix SYS_ACTIONS_ID_
 #define SYS_ACTIONS_ID_LOG             SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_SYSTEM, 1)  //@alias Log @description Log options: the CONFIG write
 #define SYS_ACTIONS_ID_POWER_CFG       SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_SYSTEM, 2)  //@alias Power configuration @description Power configuration: the CONFIG write
@@ -65,7 +76,7 @@ extern "C" {
 #define SYS_ACTIONS_ID_MQTT            SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_SYSTEM, 13) //@alias MQTT @description MQTT broker configuration and extra MQTT providers
 
 /**
- * @brief The firmware's own actions: user-class records sys_actions_init() writes at every boot (SYS_ACTIONS.MD "Onboard
+ * @brief The firmware's own actions: user-class records sys_actions_init() writes at every boot (sys_actions.md "Onboard
  * actions"), replacing what is stored under these IDs. An app stores its own actions under other IDs.
  */
 //#ref-defines onboard_action @alias Onboard actions @prefix SYS_ACTIONS_ONBOARD_
@@ -74,10 +85,10 @@ extern "C" {
 #define SYS_ACTIONS_ONBOARD_RESET      SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_USER, 3)  //@alias Reset all @description Reset every device (newest first)
 #define SYS_ACTIONS_ONBOARD_HARD_RESET SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_USER, 4)  //@alias Hard reset @description Restart the board
 
-/** @brief The project record: the list of RUN frames sys_project replays (SYS_PROJECT.MD). The other IDs of this class are sys_project's. */
+/** @brief The project record: the list of RUN frames sys_project replays (sys_project.md). The other IDs of this class are sys_project's. */
 #define SYS_ACTIONS_ID_PROJECT SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_PROJECT, 0)
 
-/** @brief The board's profile (SYS_BOARD.MD): the frames that create its buses, ports and devices, run at boot. */
+/** @brief The board's profile (sys_board.md): the frames that create its buses, ports and devices, run at boot. */
 #define SYS_ACTIONS_ID_BOARD SYS_ACTIONS_ID(SYS_ACTIONS_CLASS_BOARD, 0)
 
 /** @brief The record of device `dev` (its device ID, u16): install and default commands. */

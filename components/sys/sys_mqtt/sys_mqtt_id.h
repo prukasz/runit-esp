@@ -1,3 +1,7 @@
+/**
+ * @file sys_mqtt_id.h
+ * @brief The module ID of the MQTT subsystem (MODULE_ID_MQTT).
+ */
 #pragma once
 
 #include "module_id.h"

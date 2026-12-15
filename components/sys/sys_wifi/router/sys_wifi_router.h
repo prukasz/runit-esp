@@ -1,3 +1,8 @@
+/**
+ * @file sys_wifi_router.h
+ * @brief The Wi-Fi station's router ops (MODULE_ID_WIFI): the STATUS, CONFIG, CONNECT, DISCONNECT, SCAN and SCAN_RESULTS
+ * records, their wire layouts and the command table.
+ */
 #pragma once
 
 #include <stdint.h>

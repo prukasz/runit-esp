@@ -1,9 +1,9 @@
 /**
- * @file
+ * @file vm_screen_template.h
  * @brief Text templates for vm_screen_adapter: a format string containing VM_SCREEN_TEMPLATE_SLOT_MARK (0xFF) markers
  *        paired with an array of VM value slots (obj_id, idx, float decimals, format). No `{}` parsing runs on the board: the
  *        app compiles user text into literal UTF-8 spans separated by 0xFF slot bytes. Rendered output is plain UTF-8
- *        sent as a standard SYS_SCREEN_PROP_TEXT SET event.
+ *        sent as the SYS_SCREEN_PROP_TEXT SET command of sys_screen.
  */
 #pragma once
 
@@ -54,19 +54,30 @@ void vm_screen_template_clear(void);
 MUST_USE err_h vm_screen_template_add(uint8_t widget_id, const vm_screen_slot_t *slots, uint8_t slot_n,
                                       const uint8_t *text, uint32_t text_len, uint8_t *out_idx);
 
-/** @brief Whether a slot's object of template `idx` (one vm_screen_template_add gave) changed since `from`. */
+/**
+ * @brief Whether any slot's object of template `idx` (one vm_screen_template_add gave) changed since `from`.
+ * @param idx Template index.
+ * @param from VM window (vm_obj.h).
+ * @return true when one of them changed.
+ */
 bool vm_screen_template_changed(uint8_t idx, uint32_t from);
 
 /**
  * @brief Renders template `idx` (one vm_screen_template_add gave) into `out`: up to `room` bytes, cut only between
  * UTF-8 characters.
+ * @param idx Template index.
+ * @param[out] out Receives the rendered text.
+ * @param room Bytes available at `out`.
  * @return Number of bytes written to `out`
  */
 uint32_t vm_screen_template_render(uint8_t idx, uint8_t *out, uint32_t room);
 
 /**
- * @brief Whether object `obj_id` (vm_id.h) changed since the VM's window `from` (vm_obj.h). Side-effect free: a
- * template tests all its slots against the same `from`. An object that is not there never changed.
+ * @brief Whether object `obj_id` (vm_id.h) changed since the VM's window `from` (vm_obj.h). It has no side effect: a
+ * template tests each of its slots against the same `from`. An object that is not there never changed.
+ * @param obj_id Object ID.
+ * @param from VM window.
+ * @return true when it changed.
  */
 bool vm_screen_value_changed(uint16_t obj_id, uint32_t from);
 
@@ -74,12 +85,15 @@ bool vm_screen_value_changed(uint16_t obj_id, uint32_t from);
  * @brief Every write of object `obj_id` is a change from now on, the same value again too (`every_write`, vm_obj.h): an
  * `EVERY` binding's source, a chart's point at every write. For the program's life: its objects are made anew. An
  * object that is not there is left.
+ * @param obj_id Object ID.
  */
 void vm_screen_value_every_write(uint16_t obj_id);
 
 /**
  * @brief One value of object `obj_id`: its element `idx` (0 for a single value), or a text (STR) whole, `idx` ignored.
  * Only from the VM's sample hook: the bytes are the program's, valid until the hook returns.
+ * @param obj_id Object ID.
+ * @param idx Element (see above).
  * @param[out] type vm_obj_t_e: a number (U8, U32, I32, F, B) or STR
  * @param[out] len  The bytes: one element, or a text's up to UINT8_MAX
  * @return The bytes (packed, little-endian), or NULL when there is no such value: no object of that ID, an element
@@ -89,9 +103,18 @@ const uint8_t *vm_screen_value(uint16_t obj_id, uint16_t idx, uint8_t *type, uin
 
 /**
  * @brief The number at `p` of VM type `type` (U8, B, U32, I32, F) as a double, for the adapter and the slots.
+ * @param type vm_obj_t_e of the value.
+ * @param p Address of the value's bytes.
+ * @param[out] out Receives the number.
  * @return false for any other type (STR) or a float that is not finite
  */
 bool vm_screen_number(uint8_t type, const uint8_t *p, double *out);
 
-/** @brief How many of `len` UTF-8 bytes at `p` fit in `room`, cut only between characters. */
+/**
+ * @brief How many of `len` UTF-8 bytes at `p` fit in `room`, cut only between characters.
+ * @param p Text bytes.
+ * @param len Their count.
+ * @param room Bytes available.
+ * @return The count that fits.
+ */
 uint32_t vm_screen_utf8_fit(const uint8_t *p, uint32_t len, uint32_t room);

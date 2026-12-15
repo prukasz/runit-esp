@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_device.c
+ * @brief The engine of the device blocks: the body that runs a device operation, and the load-time check of a block.
+ */
 #include "vm_exec.h"
 #include "vm_block_device.h"
 
@@ -7,9 +11,16 @@
 #include "sys_watch_errors.h"
 #include "vm_blocks.h"
 
-#define OUT_BYTES 12u  // the largest answer: a mirror read's key and two i32
+/** @brief The size of the answer buffer: the largest answer, a mirror read's key and two i32. */
+#define OUT_BYTES 12u
 
-// The row of `op` on side `dir`: READ rows are the op's read side, the others its write side.
+/**
+ * @brief Finds the row of an operation on one side: the READ rows are the read side, the others the write side.
+ * @param[in] c   The contract's table
+ * @param[in] op  The operation ID
+ * @param[in] dir The side: CMD_DIR_READ or CMD_DIR_WRITE
+ * @return The row, or NULL when the contract has no such operation on that side
+ */
 static const vm_dev_op_t* op_find(const vm_dev_contract_t* c, uint16_t op, uint8_t dir) {
   for (uint8_t i = 0; i < c->count; i++) {
     if (c->ops[i].op == op && (c->ops[i].act == VM_DEV_ACT_READ) == (dir == CMD_DIR_READ)) {
@@ -19,7 +30,12 @@ static const vm_dev_op_t* op_find(const vm_dev_contract_t* c, uint16_t op, uint8
   return NULL;
 }
 
-// Outputs a read operation fills, and the bytes it answers.
+/**
+ * @brief Counts the outputs a read operation fills: none for VM_DEV_R_NONE, two or four for the multi-value results,
+ * else one.
+ * @param[in] op The table row
+ * @return The number of outputs
+ */
 static uint8_t result_count(const vm_dev_op_t* op) {
   switch (op->result) {
     case VM_DEV_R_NONE:
@@ -34,10 +50,20 @@ static uint8_t result_count(const vm_dev_op_t* op) {
   }
 }
 
+/**
+ * @brief Whether a read operation answers bytes (one per output) rather than i32 values.
+ * @param[in] op The table row
+ * @return true for VM_DEV_R_U8, VM_DEV_R_U8X2 and VM_DEV_R_U8X4
+ */
 static bool result_is_u8(const vm_dev_op_t* op) {
   return op->result == VM_DEV_R_U8 || op->result == VM_DEV_R_U8X2 || op->result == VM_DEV_R_U8X4;
 }
 
+/**
+ * @brief The wire size of an argument field.
+ * @param[in] t The field type, vm_dev_ftype_e
+ * @return 1 for a u8 or bool field, 2 for an i16 field, else 4 (u32, i32)
+ */
 static uint8_t ftype_size(uint8_t t) {
   switch (t) {
     case VM_DEV_F_U8:
@@ -50,7 +76,14 @@ static uint8_t ftype_size(uint8_t t) {
   }
 }
 
-// A scaled field's value, in wire units: the block's float times the scale, rounded, saturated to the field's range.
+/**
+ * @brief A scaled field's value in wire units: the block's float times the scale, rounded and saturated to the
+ * field's range.
+ * @param[in] op The table row
+ * @param[in] i  The field index
+ * @param[in] f  The block's value, a float in the block's unit
+ * @return The wire value; 0 for a value that is not finite
+ */
 static int32_t scaled(const vm_dev_op_t* op, uint8_t i, float f) {
   if (!isfinite(f)) {
     return 0;
@@ -76,7 +109,13 @@ static int32_t scaled(const vm_dev_op_t* op, uint8_t i, float f) {
   return (int32_t)(x < lo ? lo : x > hi ? hi : x);
 }
 
-// A field with a limit is saturated to it: -lim..lim, 0..lim for an unsigned field.
+/**
+ * @brief Saturates a value to its field's limit: -lim..lim, or 0..lim for an unsigned field.
+ * @param[in] op The table row
+ * @param[in] i  The field index
+ * @param[in] v  The value to saturate
+ * @return The value, saturated; unchanged when the field has no limit
+ */
 static int32_t limited(const vm_dev_op_t* op, uint8_t i, int32_t v) {
   const int32_t lim = op->lim[i];
   if (lim <= 0) {
@@ -86,7 +125,14 @@ static int32_t limited(const vm_dev_op_t* op, uint8_t i, int32_t v) {
   return v < lo ? lo : v > lim ? lim : v;
 }
 
-// A constant of the state as the field's value (not yet limited): a scaled field keeps a float.
+/**
+ * @brief A constant of the state as the field's value, not yet limited: a bool field is 0 or 1; a scaled field's
+ * constant holds the bits of a float, converted to wire units.
+ * @param[in] op  The table row
+ * @param[in] i   The field index
+ * @param[in] raw The constant as stored in the state
+ * @return The field's value
+ */
 static int32_t const_value(const vm_dev_op_t* op, uint8_t i, int32_t raw) {
   if (op->scale[i] <= 0.0f) {
     return op->ftype[i] == VM_DEV_F_B ? (raw != 0) : raw;
@@ -96,8 +142,16 @@ static int32_t const_value(const vm_dev_op_t* op, uint8_t i, int32_t raw) {
   return scaled(op, i, f);
 }
 
-// The value of field `i` as read: its input when wired, else the constant. Out: the field as an i32 (u32 kept as its bits)
-// and, for a scaled field, the value in the block's unit.
+/**
+ * @brief Reads field `i` as the device will see it: its input when wired, else its constant.
+ * @param[in]  b     The block
+ * @param[in]  op    The table row
+ * @param[in]  d     The block's state (the constants)
+ * @param[in]  i     The field index
+ * @param[out] out   The field as an i32 (a u32 kept as its bits), not yet limited
+ * @param[out] shown For a scaled field, its value in the block's unit; not written for an unscaled field
+ * @return The error of reading the input, else NULL
+ */
 static err_h field_read(vm_block_h b, const vm_dev_op_t* op, const vm_block_device_data_t* d, uint8_t i, int32_t* out,
                         float* shown) {
   const vm_accessor_t* in = vm_block_optional_in(b, i);
@@ -145,7 +199,17 @@ static err_h field_read(vm_block_h b, const vm_dev_op_t* op, const vm_block_devi
   }
 }
 
-// The value of field `i`, saturated to the field's limit. A value it held is reported once while it stays held.
+/**
+ * @brief Reads field `i` and saturates it to the field's limit. A held value is reported once, until a pass finds
+ * every value in range.
+ * @param[in]  b    The block
+ * @param[in]  op   The table row
+ * @param[in]  d    The block's state (its HELD flag)
+ * @param[in]  i    The field index
+ * @param[out] out  The field's value, saturated
+ * @param[out] held Set to true when the value was held to its limit; not written otherwise
+ * @return The error of reading the input, else NULL
+ */
 static err_h field_get(vm_block_h b, const vm_dev_op_t* op, vm_block_device_data_t* d, uint8_t i, int32_t* out,
                        bool* held) {
   float shown = 0;
@@ -167,7 +231,13 @@ static err_h field_get(vm_block_h b, const vm_dev_op_t* op, vm_block_device_data
   return NULL;
 }
 
-// Packs the fields into the op's packed argument struct (little-endian, the wire form). Returns its length.
+/**
+ * @brief Packs the fields into the operation's packed argument struct (little-endian, the wire form).
+ * @param[in]  op  The table row
+ * @param[in]  v   The fields' values, one per argument field
+ * @param[out] out The packed bytes, at least VM_DEV_ARGS_BYTES long
+ * @return The packed length in bytes
+ */
 static uint32_t args_pack(const vm_dev_op_t* op, const int32_t* v, uint8_t* out) {
   uint32_t n = 0;
   for (uint8_t i = 0; i < op->nfield; i++) {
@@ -203,7 +273,13 @@ static err_h call(const vm_block_device_data_t* d, const vm_dev_op_t* op, const 
   return NULL;
 }
 
-// The idle operation: the address fields as last sent, the rest from the constants.
+/**
+ * @brief Sends the block's idle operation once: the address fields as last sent, the other inputs from the constants.
+ * A failed call is reported on the block, and the idle operation is then sent again on a later pass.
+ * @param[in]     b The block
+ * @param[in,out] d The block's state (its IDLE and SENT flags)
+ * @param[in]     c The contract's table
+ */
 static void idle_send(vm_block_h b, vm_block_device_data_t* d, const vm_dev_contract_t* c) {
   const vm_dev_op_t* op = op_find(c, d->idle_op, CMD_DIR_WRITE);
   if (op == NULL) {

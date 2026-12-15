@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_spi_id.h
  * @brief The number of the sys_spi_contract module (module_id.h): MODULE_ID_SPI, the module of its errors
  *        and the SPI contract's ID.
  */

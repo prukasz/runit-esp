@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_remote.c
+ * @brief The remote devices' module: the subscriptions of peers to this board's devices, the frames of this board's
+ * remote devices from their boards, and the remote hook that sends a call of a remote device to its board.
+ */
+
 #include "sys_device_remote.h"
 
 #include <string.h>
@@ -33,7 +39,10 @@ ERR_MODULE_DEFINE(MODULE_ID_REMOTE, ERR_SYS_DEVICE_REMOTE_MAP)
 #define IN  0u
 #define OUT 1u
 
-// A peer subscribed to a device of this board (SUBSCRIBE). The first entry of a device holds its event subscription.
+/**
+ * @brief A peer subscribed to a device of this board (SUBSCRIBE). The first entry of a device holds its event
+ * subscription.
+ */
 typedef struct {
   bool used;
   bool listens;  // holds `handle`, the device's event subscription
@@ -42,6 +51,7 @@ typedef struct {
   uint16_t handle;
 } sub_t;
 
+/** @brief The module's state: the subscriptions, and per board whether its "not wired" error went out. Under sys_device_remote_lock. */
 static struct {
   sub_t subs[CONFIG_SYS_DEVICE_REMOTE_SUBSCRIPTIONS];
   uint32_t not_wired[(CMD_SRC_BOARD_LAST + 32u) / 32u];  // a board's ERR_REMOTE_NOT_WIRED went out: once until wired
@@ -55,6 +65,11 @@ U_TASK_DEFINE(sys_device_remote_task_h, CONFIG_SYS_DEVICE_REMOTE_TASK_STACK);
  * This board's devices: the peers subscribed to them
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Whether a peer subscribed to device `id` of this board.
+ * @param[in] id The device
+ * @return true when at least one subscription names it
+ */
 static bool has_subscriber(uint8_t id) {
   bool any = false;
   U_MUTEX_GUARD(sys_device_remote_lock);
@@ -64,9 +79,15 @@ static bool has_subscriber(uint8_t id) {
   return any;
 }
 
-/* Queues a frame [id][kind][data] for the subscribers of device `id`, out of REMOTE, after the room of its packet's
-   header (the task writes it there and sends the item as it is). Only queues: a reporter may be a timer's task, and
-   the frame goes out from the task. A frame the queue can't take is lost. */
+/**
+ * @brief Queues a frame [id][kind][data] for the subscribers of device `id`, to go out of REMOTE. The item keeps the
+ * room of its packet's header (the task writes it there and sends the item as it is). Only queues: a reporter may be
+ * a timer's task, and the frame goes out from the task. A frame the queue can't take is lost.
+ * @param[in] id   The device the frame is about
+ * @param[in] kind SYS_DEVICE_REMOTE_EVENT or SYS_DEVICE_REMOTE_ERROR
+ * @param[in] data The frame's data
+ * @param[in] len  Its size in bytes
+ */
 static void queue_out(uint8_t id, uint8_t kind, const void* data, uint32_t len) {
   void* slot = NULL;
   if (xRingbufferSendAcquire(sys_device_remote_rb, &slot, OUT_HEAD + FRAME_HEAD + len, NO_WAIT) != pdTRUE) {
@@ -80,8 +101,14 @@ static void queue_out(uint8_t id, uint8_t kind, const void* data, uint32_t len) 
   xRingbufferSendComplete(sys_device_remote_rb, slot);
 }
 
-// An event of a subscribed device (the event task). The registry's CREATED and REMOVED stay on their board: here they
-// would reach the policy as the alias's own (the alias exists), and it would forget the alias's settings.
+/**
+ * @brief Listener of an event of a subscribed device (the event task): queues it for the subscribers. The registry's
+ * CREATED and REMOVED stay on their board: here they would reach the policy as the alias's own (the alias exists), and
+ * it would forget the alias's settings.
+ * @param[in] event The event
+ * @param[in] ctx   Unused
+ * @return NULL
+ */
 static err_h on_device_event(const sys_event_t* event, void* ctx) {
   (void)ctx;
   if (event->key.tag != SYS_DEVICE_EV_CREATED && event->key.tag != SYS_DEVICE_EV_REMOVED) {
@@ -90,7 +117,11 @@ static err_h on_device_event(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// Whether the device, as wired, has a RESET: its OPS answer, rows of [op u16][sides u8].
+/**
+ * @brief Whether device `id` has a RESET side, read from its OPS answer (rows of [op u16][sides u8]).
+ * @param[in] id The device
+ * @return false too when there is no such device
+ */
 static bool has_reset(uint8_t id) {
   uint8_t ops[CMD_DATA_MAX];
   cmd_out_t out = {.data = ops, .cap = sizeof(ops)};
@@ -105,9 +136,14 @@ static bool has_reset(uint8_t id) {
   return found;
 }
 
-/* Whether a sweep changed device `id`. SUSPENDED: every device that is there (a look at the flag could be late, after
- * the RESUME, and lose it). RESUMED: not one whose resume failed, it is still suspended. RESET: not one without a
- * RESET, the sweep left it out. */
+/**
+ * @brief Whether a sweep changed device `id`. SUSPENDED: every device that is there (a look at the flag could be late,
+ * after the RESUME, and lose it). RESUMED: not one whose resume failed, it is still suspended. RESET: not one without
+ * a RESET, the sweep left it out.
+ * @param[in] id  The device
+ * @param[in] tag The sweep's event tag (SYS_DEVICE_EV_SUSPENDED, _RESUMED or _RESET)
+ * @return true when the device changed
+ */
 static bool sweep_changed(uint8_t id, uint32_t tag) {
   if (tag == SYS_DEVICE_EV_RESET) {
     return has_reset(id);
@@ -119,9 +155,14 @@ static bool sweep_changed(uint8_t id, uint32_t tag) {
   return there && (tag == SYS_DEVICE_EV_SUSPENDED || info.suspended == 0);
 }
 
-/* A sweep of this board (the registry's one event for it, source SYS_DEVICE_ID_NONE, no payload): each followed device
- * it changed gets it as its own, so the board with its alias hears of it. The sweep's own event can't go: there it
- * would read as that board's sweep. */
+/**
+ * @brief Listener of a sweep of this board (the registry's one event for it, source SYS_DEVICE_ID_NONE, no payload):
+ * each followed device it changed gets it as its own, so the board with its alias hears of it. The sweep's own event
+ * can't go: there it would read as that board's sweep.
+ * @param[in] event The sweep's event
+ * @param[in] ctx   Unused
+ * @return NULL
+ */
 static err_h on_sweep(const sys_event_t* event, void* ctx) {
   (void)ctx;
   for (uint32_t i = 0; i < CONFIG_SYS_DEVICE_REMOTE_SUBSCRIPTIONS; i++) {
@@ -157,7 +198,12 @@ void sys_device_remote_on_error(err_h chain, const cmd_req_t* cmd) {
   queue_out(id, SYS_DEVICE_REMOTE_ERROR, rec, err_record(chain, rec, sizeof(rec)));
 }
 
-// Frees subscription i; returns the event subscription to drop outside the lock (-1: none). Under the lock.
+/**
+ * @brief Frees subscription `i`. When it held the device's event subscription, another peer of the device takes it
+ * over; otherwise the subscription is returned to drop outside the lock.
+ * @param[in] i Index into s_rem.subs
+ * @return The handle of the event subscription to drop, -1 for none. Called under sys_device_remote_lock.
+ */
 static int sub_free_locked(uint32_t i) {
   sub_t* s = &s_rem.subs[i];
   s->used = false;
@@ -175,6 +221,10 @@ static int sub_free_locked(uint32_t i) {
   return s->handle;
 }
 
+/**
+ * @brief Drops an event subscription made by this module, if there is one. Called outside the lock.
+ * @param[in] handle The subscription's handle, negative for none
+ */
 static void drop_listener(int handle) {
   if (handle >= 0) {
     err_report(sys_event_unsubscribe((uint16_t)handle));
@@ -247,12 +297,16 @@ void sys_device_remote_unsubscribe(uint8_t id, uint8_t peer) {
 static void frame_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* packet,
                      uint32_t size);
 
-// REMOTE, DATA_MATRIX_PORT(MODULE, MODULE_ID_REMOTE): frames out to a subscriber's session by name, in from the boards.
+/** @brief The module's port REMOTE (DATA_MATRIX_PORT(MODULE, MODULE_ID_REMOTE)): frames out to a subscriber's session by name, in from the boards. */
 static data_matrix_port_t s_port = {.id = DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_REMOTE), .in = frame_in};
 
-// A frame for the subscribers of its device, on the task: `packet` is [room of CMD_HEAD][frame]; the header
-// [hdr PUSH, MODULE_ID_REMOTE] goes into the room and the packet to each one's session (its sub-port
-// MODULE_ID_REMOTE), NOWAIT.
+/**
+ * @brief Sends a queued frame to the subscribers of its device, on the task. The header [hdr PUSH, MODULE_ID_REMOTE]
+ * goes into the room of the packet, and the packet to each subscriber's session (its sub-port MODULE_ID_REMOTE),
+ * NOWAIT.
+ * @param[in,out] packet The packet: [room of CMD_HEAD][frame]
+ * @param[in]     len    Its size in bytes, room included
+ */
 static void send_out(uint8_t* packet, uint32_t len) {
   const uint8_t* frame = packet + CMD_HEAD;
   const uint8_t id = frame[0];
@@ -282,8 +336,16 @@ static void send_out(uint8_t* packet, uint32_t len) {
  * This board's remote devices: their boards' frames
  * ------------------------------------------------------------------------- */
 
-// A frame from a board, [hdr PUSH, MODULE_ID_REMOTE][id][kind][data], on the RX task: queued, it is published and
-// reported on the task. The board is its src: a frame from anyone else (a client) is dropped.
+/**
+ * @brief Data matrix callback for a frame from a board, [hdr PUSH, MODULE_ID_REMOTE][id][kind][data], on the RX task:
+ * queued, it is published and reported on the task. The board is its src: a frame from anyone else (a client) is
+ * dropped.
+ * @param[in] self   The port (s_port); unused
+ * @param[in] from   The sender's port; unused
+ * @param[in] flags  The packet's flags; unused
+ * @param[in] packet The packet, its command header first
+ * @param[in] size   Its size in bytes
+ */
 static void frame_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* packet,
                      uint32_t size) {
   (void)self;
@@ -313,9 +375,18 @@ static void frame_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8
 
 static void send_subscription(uint8_t board, uint8_t remote_id, uint8_t op);
 
-// The answer of a SUBSCRIBE: none in the call's time (lost on the way), it is sent again; refused (the board's table
-// full, no sub-port REMOTE on its session to this one), it is reported about the board and sent again when the board
-// is reached again. A session gone meanwhile: the board's REACHED sends it again.
+/**
+ * @brief The answer of a SUBSCRIBE sent to a board. No answer in the call's time (lost on the way): it is sent again.
+ * A refusal (the board's table full, no sub-port REMOTE on its session to this one) is reported about the board; the
+ * subscription is sent again when the board is reached again (on_reached). A session gone meanwhile: the board's
+ * REACHED sends it again.
+ * @param[in] ctx    The board (as a pointer-sized value)
+ * @param[in] cmd    The request that was sent
+ * @param[in] status ROUTER_STATUS_OK, or the router's status for the failure
+ * @param[in] data   The answer's error record, when it failed
+ * @param[in] len    Its size in bytes
+ * @return NULL
+ */
 static err_h on_subscribed(void* ctx, const cmd_req_t* cmd, uint8_t status, const uint8_t* data, uint32_t len) {
   if (status == ROUTER_STATUS_OK) {
     return NULL;
@@ -334,16 +405,25 @@ static err_h on_subscribed(void* ctx, const cmd_req_t* cmd, uint8_t status, cons
   return NULL;
 }
 
-// SUBSCRIBE or UNSUBSCRIBE of a device on its board. Never blocks: a board not reached gets it when it is.
+/**
+ * @brief Sends SUBSCRIBE or UNSUBSCRIBE of a device to its board. Never blocks: a board not reached gets it when it is.
+ * @param[in] board     The device's board
+ * @param[in] remote_id The device's ID there
+ * @param[in] op        REMOTE_OP_SUBSCRIBE or REMOTE_OP_UNSUBSCRIBE
+ */
 static void send_subscription(uint8_t board, uint8_t remote_id, uint8_t op) {
   const uint8_t req[] = {MODULE_ID_REMOTE, CMD_DIR_WRITE, op, remote_id};
   const router_done_f done = op == REMOTE_OP_SUBSCRIBE ? on_subscribed : NULL;  // UNSUBSCRIBE: no answer kept
   err_free(sys_session_request(board, (cmd_in_t){req, sizeof(req)}, 0, 0, done, (void*)(uintptr_t)board));
 }
 
-/* A frame come in, on the task: the event is published and the error reported as the remote device's local id, so
-   ON_EVENT, the listeners and its policy answer them. A frame no remote device names (it was removed) ends the
-   board's subscription to it. */
+/**
+ * @brief Handles a frame come in, on the task: the event is published and the error reported as the remote device's
+ * local ID, so ON_EVENT, the listeners and its policy answer them. A frame no remote device names (it was removed)
+ * ends the board's subscription to it.
+ * @param[in] item The queued item: [IN][board][frame]
+ * @param[in] len  Its size in bytes
+ */
 static void take_in(const uint8_t* item, uint32_t len) {
   const uint8_t board = item[1];
   const uint8_t* frame = item + IN_HEAD;
@@ -366,7 +446,12 @@ static void take_in(const uint8_t* item, uint32_t len) {
   }
 }
 
-// A remote device made: its board's subscription to it (the registry published CREATED, on the event task).
+/**
+ * @brief Listener of CREATED (the event task): a remote device was made, so its board is asked to send its events.
+ * @param[in] event The CREATED event; its source is the device
+ * @param[in] ctx   Unused
+ * @return NULL
+ */
 static err_h on_created(const sys_event_t* event, void* ctx) {
   (void)ctx;
   sys_device_remote_t where;
@@ -380,7 +465,12 @@ static err_h on_created(const sys_event_t* event, void* ctx) {
  * Peers gone and reached
  * ------------------------------------------------------------------------- */
 
-// A session ended (SESSION_EV_GONE, the peer is the event's source): its subscriptions here end.
+/**
+ * @brief Listener of SESSION_GONE: a peer's session ended, so its subscriptions here end (all of them for CMD_SRC_ALL).
+ * @param[in] event The event; its source is the peer
+ * @param[in] ctx   Unused
+ * @return NULL
+ */
 static err_h on_gone(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t peer = (uint8_t)event->key.source;
@@ -397,7 +487,12 @@ static err_h on_gone(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// A session opened (SESSION_EV_REACHED, the peer is the event's source): its board's remote devices subscribe there.
+/**
+ * @brief Listener of SESSION_REACHED: a session to a peer opened, so the remote devices of that board subscribe there.
+ * @param[in] event The event; its source is the peer
+ * @param[in] ctx   Unused
+ * @return NULL
+ */
 static err_h on_reached(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t peer = (uint8_t)event->key.source;
@@ -414,7 +509,14 @@ static err_h on_reached(const sys_event_t* event, void* ctx) {
  * Calls
  * ------------------------------------------------------------------------- */
 
-// Reaching a board failed because it is gone: the device is down. A busy way ("later") and the board's own answer stay.
+/**
+ * @brief Maps a failure to reach a board that is gone to ERR_DEV_REMOTE_DOWN of the device. Any other error, and the
+ * board's own answer, pass unchanged.
+ * @param[in] err       The error of the call, owned: freed here when replaced
+ * @param[in] board     The device's board
+ * @param[in] remote_id The device's ID there
+ * @return `err` unchanged, or ERR_DEV_REMOTE_DOWN
+ */
 static err_h down(err_h err, uint8_t board, uint8_t remote_id) {
   if (err == NULL || (err_tag(err) != ERR_SESSION_NO_ROUTE && err_tag(err) != ERR_ROUTER_CALL_DOWN)) {
     return err;
@@ -423,8 +525,16 @@ static err_h down(err_h err, uint8_t board, uint8_t remote_id) {
   return ERR_NEW(ERR_DEV_REMOTE_DOWN, .id = sys_device_find_remote(board, remote_id), .board = board);
 }
 
-/* The answer of a write that was not waited for, on the RX task: an OK makes the copies old, a refusal is the device's
-   error (ERR_DEV_ID over it; a board that is gone: ERR_DEV_REMOTE_DOWN). */
+/**
+ * @brief The answer of a write that was not waited for, on the RX task: an OK makes the copies old (sys_watch_stale);
+ * a refusal is the device's error, under ERR_DEV_ID (a board that is gone: ERR_DEV_REMOTE_DOWN underneath).
+ * @param[in] ctx    The board (as a pointer-sized value)
+ * @param[in] cmd    The request that was sent
+ * @param[in] status ROUTER_STATUS_OK, or the router's status for the failure
+ * @param[in] data   The answer's error record, when it failed
+ * @param[in] len    Its size in bytes
+ * @return NULL
+ */
 static err_h on_write_done(void* ctx, const cmd_req_t* cmd, uint8_t status, const uint8_t* data, uint32_t len) {
   const uint8_t board = (uint8_t)(uintptr_t)ctx;
   const cmd_in_t req = {cmd->req, cmd->req_len};
@@ -439,8 +549,12 @@ static err_h on_write_done(void* ctx, const cmd_req_t* cmd, uint8_t status, cons
   return NULL;
 }
 
-/* Whether a WIRED device's board is a wired neighbour now. Not: reported once about the board, until it is again, and
-   the call goes the other way (the program's timing has changed). */
+/**
+ * @brief Whether a WIRED device's board is a wired neighbour now. When it is not, ERR_REMOTE_NOT_WIRED is reported
+ * once about the board, until the board is wired again, and the call goes the other way (not waited for).
+ * @param[in] board The board
+ * @return true when the board is wired now
+ */
 static bool wired_now(uint8_t board) {
   const bool wired = sys_session_wired(board);
   const uint32_t bit = 1u << (board % 32u);
@@ -457,9 +571,18 @@ static bool wired_now(uint8_t board) {
   return wired;
 }
 
-/* The remote hook: the call as a device command of its board, with the device's ID there. A WIRELESS read comes from
-   the watch's copy, but for a DIRECT one (it takes something or costs: a watch would run it every period), sent and
-   waited for as a WIRED one. */
+/**
+ * @brief The remote hook (sys_device_set_remote): the call as a device command of its board, with the device's ID
+ * there. A WIRELESS read comes from the watch's copy, but a DIRECT one (it takes something or costs: a watch would run
+ * it every period) is sent and waited for, as a WIRED call is.
+ * @param[in]     where    Where the device is: its board and its ID there
+ * @param[in]     dir      cmd_dir_e
+ * @param[in]     op       Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]     op_flags The op's SYS_DEVICE_OP_* flags
+ * @param[in]     in       The op's payload
+ * @param[in,out] out      The answer
+ * @return NULL, or ERR_DEV_REMOTE_DOWN for a board that is gone, else the answer's error
+ */
 static err_h call(const sys_device_remote_t* where, uint8_t dir, uint16_t op, uint8_t op_flags, cmd_in_t in,
                   cmd_out_t* out) {
   ERR_CHECK(in.len <= ARGS_MAX, ERR_CMD_BAD_LEN, .got = (uint16_t)in.len, .need = ARGS_MAX);
@@ -505,6 +628,10 @@ static err_h call(const sys_device_remote_t* where, uint8_t dir, uint16_t op, ui
  * The task and init
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief The module's task: takes the items of the queue in turn, frames in (take_in) and frames out (send_out).
+ * @param[in] arg Unused
+ */
 static void remote_task(void* arg) {
   (void)arg;
   while (1) {
@@ -522,8 +649,10 @@ static void remote_task(void* arg) {
   }
 }
 
-// Before app_main: the task (static: stack and TCB in U_TASK_DEFINE), the port, the session and device events it
-// follows, and the registry's remote hook.
+/**
+ * @brief Starts the module before app_main: the task (static: stack and TCB in U_TASK_DEFINE), the port, the session
+ * and device events it follows, and the registry's remote hook.
+ */
 __attribute__((constructor)) static void remote_start(void) {
   U_TASK_START(sys_device_remote_task_h, remote_task, NULL, CONFIG_SYS_DEVICE_REMOTE_TASK_PRIO);
   uint16_t handle = 0;

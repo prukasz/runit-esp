@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_action.c
+ * @brief The ACTION block (VM_BLK_ACTION): requests a stored action record to run on the router's task.
+ */
 #include "vm_blocks.h"
 
 #include "vm_exec.h"
@@ -8,7 +12,7 @@
  *  (->ID)   |  ACTION   |
  *           -------------
  *
- *  VM_BLK_ACTION -- Requests a record of the store (SYS_ACTIONS.MD) by its u32 ID: the frames it holds run
+ *  VM_BLK_ACTION -- Requests a record of the store (sys_actions.md) by its u32 ID: the frames it holds run
  *  as the router would run them (a user record, a system one, a device's defaults).
  *
  *  - Fires once per rising edge of its enable: a pulse from EDGE, PERIODIC or an
@@ -22,30 +26,42 @@
  *  - ID comes from the pin, or from custom_data when the pin is unwired.
  */
 
+/** @brief Bit of the block's flags: the enable was true last pass. */
 #define VM_ACTION_F_PREV_EN (1u << 0)
 
+/** @brief The state of an ACTION block: the record it requests, and the flags of its enable. */
 typedef struct __attribute__((aligned(4))) {
-  uint32_t action_id;  // The record to run, used when the Action id input is unwired.
-  uint8_t flags;
-  uint8_t _pad[3];
+  uint32_t action_id;  /**< The record to run, used when the Action id input is unwired */
+  uint8_t flags;       /**< VM_ACTION_F_* bits */
+  uint8_t _pad[3];     /**< Padding to 8 bytes */
 } vm_block_action_data_t;
 
 _Static_assert(sizeof(vm_block_action_data_t) == 8, "vm_block_action_data_t must be 8 bytes");
 #define VM_ACTION_CUSTOM_LEN sizeof(vm_block_action_data_t)
 
+/** @brief The inputs of the ACTION block. */
 typedef enum vm_in_action_e {
-  VM_IN_ACTION_ID = 0,  // The record to run; overrides the Action setting.
+  VM_IN_ACTION_ID = 0,  /**< The record to run; overrides the action_id held in the block's state */
 } vm_in_action_e;
 
 #include <string.h>
 
+/**
+ * @brief Load-time check: the block has a record to run, from its ID input or from its state.
+ * @param[in] b The block
+ * @return true when the ID input is wired or the state holds a non-zero ID
+ */
 static bool vm_verify_action(vm_block_h b) {
   vm_block_action_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
   return vm_block_optional_in(b, VM_IN_ACTION_ID) != NULL || d.action_id != 0;
 }
 
-/* Enable-driven, on the rising edge of the enable level. */
+/**
+ * @brief The ACTION run function: on each rising edge of the enable, queues the record (the ID from the input, else
+ * from the state). ENO is on for the pass the request is queued.
+ * @param[in] b The block
+ */
 static void vm_blk_action(vm_block_h b) {
   vm_block_action_data_t state;
   memcpy(&state, vm_block_get_custom_data(b), sizeof(state));

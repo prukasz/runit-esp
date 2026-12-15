@@ -1,3 +1,8 @@
+/**
+ * @file sys_session.c
+ * @brief The sessions: the peer table, the frames between a provider's line and the sub-ports of the modules,
+ *        the hello and the dead-man, and attach and detach. The state is under s_lock, held for short sections.
+ */
 #include "sys_session.h"
 
 #include <string.h>
@@ -20,6 +25,7 @@ ERR_MODULE_DEFINE(MODULE_ID_SESSION, ERR_SYS_SESSION_MAP)
 
 _Static_assert(SYS_SESSION_DEADMAN_MAX_MS + BOARD_TIMER_STEP_MS <= UINT16_MAX, "a session's silence and ping in 16 bits");
 
+/** @brief One session: its provider, its peer once the hello came, its dead-man and its ports. */
 typedef struct {
   bool used;
   bool open;                 // its peer's hello came
@@ -39,8 +45,10 @@ typedef struct {
   data_matrix_port_t ports[CONFIG_SYS_SESSION_PORTS];  // its sub-ports, named by their module
 } session_t;
 
+/** @brief Guards the fields that the sessions share between tasks; held for short sections only */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
+/** @brief The module's state: the session table, the board timer and the rows of slave and master sessions */
 static struct {
   session_t sessions[CONFIG_SYS_SESSION_MAX];
   board_timer_t timer;
@@ -49,12 +57,18 @@ static struct {
   bool id_due;  // a new board id was saved: the next tick takes it
 } s_state U_PSRAM_BSS;
 
+/** @brief Loops `s` over every session slot */
 #define FOR_EACH_SESSION(s) for (session_t* s = s_state.sessions; s < s_state.sessions + CONFIG_SYS_SESSION_MAX; s++)
 
 /* ----------------------------------------------------------------------------
  * The sessions' state (under s_lock)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief The open session with a peer. Under s_lock.
+ * @param[in] peer A peer's id
+ * @return The session, or NULL when no open session has that peer
+ */
 static session_t* open_with(uint8_t peer) {
   FOR_EACH_SESSION(s) {
     if (s->used && s->open && s->peer == peer) {
@@ -64,6 +78,11 @@ static session_t* open_with(uint8_t peer) {
   return NULL;
 }
 
+/**
+ * @brief The session attached to a provider, open or not. Under s_lock.
+ * @param[in] provider A provider's id
+ * @return The session, or NULL when none is attached to it
+ */
 static session_t* on_provider(uint8_t provider) {
   FOR_EACH_SESSION(s) {
     if (s->used && s->provider == provider) {
@@ -73,7 +92,12 @@ static session_t* on_provider(uint8_t provider) {
   return NULL;
 }
 
-// Its sub-port of `module`, NULL when it has none.
+/**
+ * @brief The sub-port of a session for a module.
+ * @param[in] s The session
+ * @param[in] module MODULE_ID_*
+ * @return The sub-port, or NULL when the session has none for that module
+ */
 static data_matrix_port_t* sub_port(session_t* s, uint8_t module) {
   for (uint32_t i = 0; i < s->port_count; i++) {
     if ((uint8_t)s->ports[i].id == module) {
@@ -83,7 +107,11 @@ static data_matrix_port_t* sub_port(session_t* s, uint8_t module) {
   return NULL;
 }
 
-// The session a port of it belongs to, by the provider in the port's name. Under s_lock.
+/**
+ * @brief The session a port belongs to, from the provider in the port's name. Under s_lock.
+ * @param[in] port A session's port or sub-port
+ * @return The session, or NULL when the port is not a session's
+ */
 static session_t* of_port(data_matrix_port_id_t port) {
   return (port >> 8) & DATA_MATRIX_PORT_SESSION ? on_provider((uint8_t)((port >> 8) & PROVIDER_MAX)) : NULL;
 }
@@ -161,7 +189,14 @@ uint8_t sys_session_list(sys_session_info_t out[CONFIG_SYS_SESSION_MAX]) {
  * Frames onto the line: out of the session's port to its provider
  * ------------------------------------------------------------------------- */
 
-// A control frame; one a full queue refuses is lost: the hello is said again, a ping follows.
+/**
+ * @brief Sends a control frame on a session's line, NOWAIT. A frame a full queue refuses is lost: the hello
+ * is said again, and a ping follows.
+ * @param[in] s The session
+ * @param[in] op SYS_SESSION_* control op
+ * @param[in] data Its body, NULL when it has none
+ * @param[in] len Its bytes
+ */
 static void send_control(session_t* s, uint8_t op, const void* data, uint32_t len) {
   uint8_t frame[CMD_HEAD + 1u + sizeof(sys_session_hello_t)];
   const cmd_hdr_t hdr = {.type = CMD_TYPE(CMD_CONTROL), .src = board_id(), .key = MODULE_ID_SESSION};
@@ -173,6 +208,10 @@ static void send_control(session_t* s, uint8_t op, const void* data, uint32_t le
   data_matrix_send(&s->line, CMD_SEND_NOWAIT, frame, CMD_HEAD + 1u + len);
 }
 
+/**
+ * @brief Sends this board's hello (its boot and build ids) on a session's line.
+ * @param[in] s The session
+ */
 static void send_hello(session_t* s) {
   const sys_session_hello_t me = {.boot_id = board_boot_id(), .build_id = board_build_id()};
   send_control(s, SYS_SESSION_HELLO, &me, sizeof(me));
@@ -208,8 +247,12 @@ err_h sys_session_broadcast(cmd_in_t req, uint8_t flags) {
  * A session's end and its hello
  * ------------------------------------------------------------------------- */
 
-// `silent`: the dead-man's silence ended it (GONE says so: the peer is gone, its link may still be up). `renamed`: one
-// side took another id, nothing was lost: GONE without the safety flag.
+/**
+ * @brief Ends a session's open state: fails the calls to its peer's commands and publishes GONE when it was open.
+ * @param[in] s The session
+ * @param[in] silent The dead-man's silence ended it: the peer is gone, its link may still be up
+ * @param[in] renamed One side took another id and nothing was lost: GONE without the safety flag
+ */
 static void end_session(session_t* s, bool silent, bool renamed) {
   portENTER_CRITICAL(&s_lock);
   const bool was_open = s->open;
@@ -225,12 +268,24 @@ static void end_session(session_t* s, bool silent, bool renamed) {
   }
 }
 
-// A frame on a session not open here: the peer says its hello again, and hears this board's.
+/**
+ * @brief Answers a frame on a session that is not open here: NO_SESSION, then this board's hello, so the peer
+ * says its hello again.
+ * @param[in] s The session
+ */
 static void start_over(session_t* s) {
   send_control(s, SYS_SESSION_NO_SESSION, NULL, 0);
   send_hello(s);
 }
 
+/**
+ * @brief Handles a peer's hello: opens the session (or updates it) and answers it. A bad id, or one another
+ * open session holds, is reported as ERR_SESSION_ID_TAKEN and nothing changes.
+ * @param[in] s The session the hello came on
+ * @param[in] src The peer's id, the frame's src
+ * @param[in] body The hello's body
+ * @param[in] len Its bytes
+ */
 static void on_hello(session_t* s, uint8_t src, const uint8_t* body, uint32_t len) {
   sys_session_hello_t hello;
   if (len < sizeof(hello)) {
@@ -280,7 +335,15 @@ static void on_hello(session_t* s, uint8_t src, const uint8_t* body, uint32_t le
  * The ports: the line in, the sub-ports in
  * ------------------------------------------------------------------------- */
 
-// A frame from the provider: the session's own, or out of the sub-port of its module.
+/**
+ * @brief The line's receive callback: the session's own control frames (HELLO, NO_SESSION, PING), or a
+ * command, answer or PUSH sent out of the sub-port of its module.
+ * @param[in] self The line port
+ * @param[in] from The sender's port (unused)
+ * @param[in] flags The send flags of the frame
+ * @param[in] data The frame
+ * @param[in] len Its bytes
+ */
 static void line_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len) {
   (void)from;
@@ -326,7 +389,8 @@ static void line_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_
   // A command or an answer is the peer's own: one in another's name is dropped (a PUSH may be a board's behind it).
   const bool theirs = kind == CMD_PUSH || hdr.src == peer;
   if (kind != CMD_CONTROL && theirs && port != NULL) {
-    // A PUSH from a peer's raw telemetry characteristic (e.g. BLE 0xFFE4) arrives with src == CMD_SRC_NONE: tag it with the peer's id.
+    // A PUSH from a peer's raw telemetry characteristic (e.g. BLE 0xFFE4) arrives with src == CMD_SRC_NONE:
+    // tag it with the peer's id.
     if (kind == CMD_PUSH && hdr.src == CMD_SRC_NONE && peer != CMD_SRC_NONE && len <= CMD_FRAME_MAX) {
       uint8_t tagged[len];
       memcpy(tagged, data, len);
@@ -339,8 +403,15 @@ static void line_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_
   }
 }
 
-// A frame from a module for the peer: this board's id as src when it has none, a PUSH's seq of its class; onto the
-// line.
+/**
+ * @brief The sub-port's receive callback: a frame from a module for the peer goes onto the line. This board's id
+ * is its src when it has none; a PUSH gets the next seq of its class.
+ * @param[in] self The sub-port
+ * @param[in] from The sender's port (unused)
+ * @param[in] flags The send flags of the frame
+ * @param[in] data The frame
+ * @param[in] len Its bytes
+ */
 static void sub_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                    uint32_t len) {
   (void)from;
@@ -374,8 +445,14 @@ static void sub_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t
 
 static err_h link_provider(const session_t* s);
 
-// A session stays attached whatever its provider does: DOWN and REMOVED end it (a removed provider's links are gone
-// with its port), CREATED links its port with the provider made again, UP hears the hello.
+/**
+ * @brief The provider events: a session stays attached whatever its provider does. DOWN and REMOVED end it (a
+ * removed provider's links are gone with its port), CREATED links its port with the provider made again, UP
+ * sends the hello.
+ * @param[in] event The provider event
+ * @param[in] ctx Unused
+ * @return NULL, or the error of a CREATED that cannot be linked
+ */
 static err_h on_provider_event(const sys_event_t* event, void* ctx) {
   (void)ctx;
   portENTER_CRITICAL(&s_lock);
@@ -399,8 +476,10 @@ static err_h on_provider_event(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// This board took another id: every open session hears it in a hello. A board's session stays open (the peer starts its
-// side over), and what this board's modules hold for that peer starts over too: GONE, without safety, then REACHED.
+/**
+ * @brief This board took another id: every open session says its hello again. A board peer's sessions stay
+ * open, and its modules see GONE (without safety) and then REACHED.
+ */
 static void renamed_self(void) {
   FOR_EACH_SESSION(s) {
     portENTER_CRITICAL(&s_lock);
@@ -420,6 +499,11 @@ static void renamed_self(void) {
   }
 }
 
+/**
+ * @brief The board timer's step: applies a saved board id, then runs the dead-man, the pings and the hellos of
+ * every session.
+ * @param[in] arg Unused
+ */
 static void on_tick(void* arg) {
   (void)arg;
   // A saved id is taken a tick after it is seen, so the answer to the command that saved it leaves under the old one.
@@ -454,8 +538,9 @@ static void on_tick(void* arg) {
     } else if (ping) {
       send_control(s, SYS_SESSION_PING, NULL, 0);
     } else if (hello && board) {
-      // A board answers only the first hello of a session, so one that still holds its side open (this side ended by the
-      // dead-man, attached again, or the cable was out) would never answer this one: NO_SESSION ends its side first.
+      // A board answers only the first hello of a session, so one that still holds its side open (this side
+      // ended by the dead-man, attached again, or the cable was out) would never answer this one: NO_SESSION
+      // ends its side first.
       start_over(s);
     } else if (hello) {
       send_hello(s);
@@ -467,7 +552,7 @@ static void on_tick(void* arg) {
  * Start, attach, detach, dead-man
  * ------------------------------------------------------------------------- */
 
-// Before app_main: the provider events it follows, and its timer (pings, hellos, the dead-man).
+/** @brief Runs before app_main: subscribes to the provider events and starts the board timer (pings, hellos, dead-man). */
 __attribute__((constructor)) static void session_start(void) {
   static const uint32_t k_tags[] = {SYS_DATA_PROVIDER_EV_CREATED, SYS_DATA_PROVIDER_EV_REMOVED, SYS_DATA_PROVIDER_EV_UP,
                                     SYS_DATA_PROVIDER_EV_DOWN};
@@ -481,11 +566,19 @@ __attribute__((constructor)) static void session_start(void) {
   board_timer_start(&s_state.timer, BOARD_TIMER_STEP_MS);
 }
 
+/**
+ * @brief Whether a dead-man time is valid.
+ * @param[in] ms 0 (off), or SYS_SESSION_DEADMAN_MIN_MS .. SYS_SESSION_DEADMAN_MAX_MS
+ * @return true when valid
+ */
 static bool deadman_ok(uint32_t ms) {
   return ms == 0 || (ms >= SYS_SESSION_DEADMAN_MIN_MS && ms <= SYS_SESSION_DEADMAN_MAX_MS);
 }
 
-// Takes a session's ports out of the data matrix (their links go with them).
+/**
+ * @brief Takes a session's line and sub-ports out of the data matrix (their links go with them).
+ * @param[in] s The session
+ */
 static void unregister_ports(session_t* s) {
   err_free(data_matrix_unregister(&s->line));
   for (uint32_t i = 0; i < s->port_count; i++) {
@@ -493,14 +586,22 @@ static void unregister_ports(session_t* s) {
   }
 }
 
-// Links a session's port with its provider both ways.
+/**
+ * @brief Links a session's line with its provider, both ways.
+ * @param[in] s The session
+ * @return NULL, or the error of a link
+ */
 static err_h link_provider(const session_t* s) {
   const data_matrix_port_id_t provider = DATA_MATRIX_PORT(DATA_MATRIX_PORT_PROVIDER, s->provider);
   ERR_TRY(data_matrix_connect(&(data_matrix_link_t){.from = provider, .to = s->line.id}));
   return data_matrix_connect(&(data_matrix_link_t){.from = s->line.id, .to = provider});
 }
 
-// Registers a session's ports and links its port with its provider.
+/**
+ * @brief Registers a session's line and sub-ports in the data matrix, then links the line with its provider.
+ * @param[in] s The session
+ * @return NULL, or the first error
+ */
 static err_h register_ports(session_t* s) {
   ERR_TRY(data_matrix_register(&s->line));
   for (uint32_t i = 0; i < s->port_count; i++) {
@@ -519,14 +620,23 @@ err_h sys_session_set_boards(const sys_session_sub_t* slave, uint32_t slave_n, c
   return NULL;
 }
 
-// The rows a board's session gets: its role's.
+/**
+ * @brief The sub-port rows of a board's session, by its role.
+ * @param[in] role SYS_SESSION_MASTER takes the master's rows, anything else the slave's
+ * @param[out] n How many rows there are
+ * @return The rows
+ */
 static const sys_session_sub_t* board_rows(uint8_t role, uint32_t* n) {
   const uint32_t at = role == SYS_SESSION_MASTER ? 1u : 0u;
   *n = s_state.sub_count[at];
   return s_state.subs[at];
 }
 
-// Links a board's session's sub-ports with its modules, as its rows say.
+/**
+ * @brief Links a board's session's sub-ports with its modules, as its rows say.
+ * @param[in] s The session
+ * @return NULL, or the first error
+ */
 static err_h link_board(const session_t* s) {
   uint32_t n;
   const sys_session_sub_t* rows = board_rows(s->role, &n);

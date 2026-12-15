@@ -1,3 +1,7 @@
+/**
+ * @file vm_expr_core.c
+ * @brief The RPN bytecode expression engine: the load-time check of the bytecode, and the float and u32 evaluators.
+ */
 #include "kconfig/vm_core.h"
 #include "vm_exec.h"
 #include "vm_expr_core.h"
@@ -9,6 +13,14 @@
 
 _Static_assert(VM_EXPR_END == 0 && VM_BIT_END == 0, "vm_expr_check() stops at opcode 0 in both sets");
 
+/**
+ * @brief Reports a load-time fault of the bytecode, with the pc and the opcode where it was found.
+ * @param[in] b      The block
+ * @param[in] pc     The position in the bytecode
+ * @param[in] op    The opcode there
+ * @param[in] reason VM_EXPR_BAD_* reason
+ * @return false
+ */
 static bool vm_expr_reject(vm_block_h b, uint16_t pc, uint8_t op, uint8_t reason) {
   vm_exec_report(ERR_NEW(ERR_VM_EXPR_BAD_CODE, .block_idx = b->cfg.block_idx, .pc = pc, .opcode = op, .reason = reason));
   return false;
@@ -51,6 +63,12 @@ bool vm_expr_check(vm_block_h b, const vm_expr_op_info_t* ops, uint8_t op_cnt) {
    stack depth are not re-checked here; values are.
    ========================================================================== */
 
+/**
+ * @brief Fails the block: reports the error, or marks the block failed when there is no error to report.
+ * @param[in] b The block
+ * @param[in] e The error to report, or NULL
+ * @return false
+ */
 static bool vm_expr_fail(vm_block_h b, err_h e) {
   if (e) {
     vm_block_report_error(e, b);
@@ -60,6 +78,15 @@ static bool vm_expr_fail(vm_block_h b, err_h e) {
   return false;
 }
 
+/**
+ * @brief Makes the run-time fault error, once: while the RT_FAULTED bit is set, the same fault is not reported again.
+ * @param[in]     b      The block
+ * @param[in,out] c      The code block (sets its RT_FAULTED bit)
+ * @param[in]     pc     The position in the bytecode
+ * @param[in]     op     The opcode that faulted
+ * @param[in]     reason VM_EXPR_MATH_* reason
+ * @return The error to report, or NULL when this fault was already reported
+ */
 static MUST_USE err_h vm_expr_math_fault(vm_block_h b, vm_expr_code_t* c, uint16_t pc, uint8_t op, uint8_t reason) {
   if (c->rt & VM_EXPR_RT_FAULTED) return NULL;
   c->rt |= VM_EXPR_RT_FAULTED;
@@ -104,11 +131,22 @@ static MUST_USE err_h vm_expr_math_fault(vm_block_h b, vm_expr_code_t* c, uint16
     break;                                             \
   }
 
+/**
+ * @brief Whether a value is an odd integer, the exponent for which a root of a negative value is real.
+ * @param[in] n The value
+ * @return true for an odd integer
+ */
 static bool vm_expr_root_is_odd_int(float n) {
   float t = truncf(n);
   return n == t && fmodf(t, 2.0f) != 0.0f;
 }
 
+/**
+ * @brief The n-th root of x; for a negative x the root is taken of -x and negated (valid for an odd n).
+ * @param[in] x The value
+ * @param[in] n The order of the root (not 0)
+ * @return The root
+ */
 static float vm_expr_root_f(float x, float n) {
   return (x < 0.0f) ? -powf(-x, 1.0f / n) : powf(x, 1.0f / n);
 }
@@ -248,11 +286,23 @@ bool vm_expr_eval_f(vm_block_h b, vm_expr_code_t* c, float* out) {
   return true;
 }
 
+/**
+ * @brief Rotates a u32 left by n bits, n taken mod 32.
+ * @param[in] x The value
+ * @param[in] n The bit count
+ * @return The rotated value
+ */
 static uint32_t vm_expr_rotl32(uint32_t x, uint32_t n) {
   n &= 31u;
   return n ? ((x << n) | (x >> (32u - n))) : x;
 }
 
+/**
+ * @brief Rotates a u32 right by n bits, n taken mod 32.
+ * @param[in] x The value
+ * @param[in] n The bit count
+ * @return The rotated value
+ */
 static uint32_t vm_expr_rotr32(uint32_t x, uint32_t n) {
   n &= 31u;
   return n ? ((x >> n) | (x << (32u - n))) : x;

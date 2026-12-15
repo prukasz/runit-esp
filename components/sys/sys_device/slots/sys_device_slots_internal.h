@@ -1,3 +1,11 @@
+/**
+ * @file sys_device_slots_internal.h
+ * @brief Private to the registry (sys_device): nothing else includes this. The device slots: a static table
+ * indexed by the device ID, each slot with its own lock, its flags, its resources and the masks of the devices it
+ * uses. The table knows no driver: it keeps the type and the instance the registry gives it. Creating a device is the
+ * registry's: it takes the lock, builds the instance, then sys_device_slot_install().
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -11,13 +19,6 @@ _Static_assert(SYS_DEVICE_COUNT <= 64, "a dependency mask has one bit per device
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Private to the registry (sys_device): nothing else includes this. The device slots: a static table
- * indexed by the device ID, each slot with its own lock, its flags, its resources and the masks of the devices it
- * uses. The table knows no driver: it keeps the type and the instance the registry gives it. Creating a device is the
- * registry's: it takes the lock, builds the instance, then sys_device_slot_install().
- */
 
 /**
  * @brief Takes the lock of slot `id` for op `op`, waiting at most CONFIG_SYS_DEVICE_LOCK_TIMEOUT_MS. Not recursive:
@@ -85,7 +86,8 @@ uint64_t sys_device_slot_installed(void);
  * what create() hands out by ID and generation (a timer) names this device and none before it. A CREATE that fails
  * after it leaves the generation used.
  * @param[in] id Device ID, not installed
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_ID_TAKEN{id} when the device exists
+ * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_LOCKED{id} without the lock, ERR_DEV_ID_TAKEN{id} when
+ *         the device exists
  */
 MUST_USE err_h sys_device_slot_begin_create(uint8_t id);
 
@@ -97,7 +99,8 @@ MUST_USE err_h sys_device_slot_begin_create(uint8_t id);
  * @param[in] instance The driver's struct; for a remote device its sys_device_remote_t
  * @param[in] system   true: the board's own device, never removed
  * @param[in] remote   true: a device of another board
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_ID_TAKEN{id} when the device exists already
+ * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_LOCKED{id} without the lock, ERR_DEV_ID_TAKEN{id} when
+ *         the device exists already
  */
 MUST_USE err_h sys_device_slot_install(uint8_t id, const sys_device_type_t* type, void* instance, bool system,
                                        bool remote);
@@ -115,7 +118,7 @@ bool sys_device_slot_begin_remove(uint8_t id, uint64_t* users);
  * @brief Makes slot `id` free: the devices it used are free of it, `installed` is cleared first, then the rest. The
  * lock and the generation stay. A free slot is left as it is.
  * @param[in] id Device ID
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT
+ * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_LOCKED{id} without the lock
  */
 MUST_USE err_h sys_device_slot_uninstall(uint8_t id);
 
@@ -123,7 +126,8 @@ MUST_USE err_h sys_device_slot_uninstall(uint8_t id);
  * @brief Sets or clears the safe state of an installed device.
  * @param[in] id        Device ID
  * @param[in] suspended true: the safe state
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_FOUND{id} when the device is not installed
+ * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_LOCKED{id} without the lock, ERR_DEV_NOT_FOUND{id} when
+ *         the device is not installed
  */
 MUST_USE err_h sys_device_slot_set_suspended(uint8_t id, bool suspended);
 
@@ -134,7 +138,8 @@ MUST_USE err_h sys_device_slot_set_suspended(uint8_t id, bool suspended);
  * @brief Counts a NOLOCK call in flight on an installed device. The caller holds the lock of the slot (it made the
  * call's checks under it) and lets it go right after.
  * @param[in] id Device ID
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_FOUND{id} when the device is not installed
+ * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT, ERR_DEV_NOT_LOCKED{id} without the lock, ERR_DEV_NOT_FOUND{id} when
+ *         the device is not installed
  */
 MUST_USE err_h sys_device_slot_enter(uint8_t id);
 

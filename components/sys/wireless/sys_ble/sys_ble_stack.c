@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble_stack.c
+ * @brief NimBLE (sys_ble_stack): the host's init and run, the advertisement, the GAP and GATT callbacks, the GATT
+ *        definitions of the staged table, and the calls the BLE registry makes into NimBLE (sys_ble.c).
+ */
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,11 +29,17 @@
 #define CONN_TIMEOUT_UNITS 200u     // 2 s supervision timeout (10 ms units)
 #define UUID_USER_DESC     0x2901u
 
+/** @brief The board's address type, as NimBLE infers it at sync (BLE_OWN_ADDR_*). */
 static uint8_t s_own_addr_type;
-static ble_uuid16_t s_adv_service;  // in the advertisement: a client filters by it
+/** @brief The service UUID the advertisement carries: a client filters by it. */
+static ble_uuid16_t s_adv_service;
 
 static int gap_event(struct ble_gap_event* event, void* arg);
 
+/**
+ * @brief Starts advertising the board's service and its name (the GAP name). A failure is reported: the board is then
+ * invisible until advertising starts again.
+ */
 static void adv_start(void) {
   const char* name = ble_svc_gap_device_name();
   const struct ble_hs_adv_fields fields = {
@@ -59,9 +70,12 @@ static void adv_start(void) {
   }
 }
 
-/* The board asks for the connection parameters only. The MTU exchange (a GATT client's), the PHY and the packet length
- * are the central's: a request from here collides with its own and can leave a procedure unanswered, and the link
- * drops at 40 s (SYS_BLE.MD). */
+/**
+ * @brief A client connected: records it in the registry and asks for the connection parameters only. The MTU exchange
+ * (a GATT client's), the PHY and the packet length are the central's: a request from here collides with its own and
+ * can leave a procedure unanswered, and the link drops at 40 s (sys_ble.md).
+ * @param[in] conn The connection handle
+ */
 static void on_connect(uint16_t conn) {
   // A client that starts the MTU exchange at once can finish it before this event: the link's MTU now.
   const uint16_t mtu = ble_att_mtu(conn);
@@ -78,6 +92,13 @@ static void on_connect(uint16_t conn) {
   ESP_LOGI(TAG, "connected (handle %u, MTU %u)", conn, mtu);
 }
 
+/**
+ * @brief NimBLE's GAP callback: connect, disconnect (advertising starts again), advertising complete, subscription and
+ * MTU change.
+ * @param[in] event The GAP event
+ * @param[in] arg   Unused
+ * @return 0.
+ */
 static int gap_event(struct ble_gap_event* event, void* arg) {
   (void)arg;
   switch (event->type) {
@@ -112,6 +133,14 @@ static int gap_event(struct ble_gap_event* event, void* arg) {
  * GATT access (host task)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief GATT access to a characteristic: a peer's write goes to its hook (sys_ble_on_write); reads are refused.
+ * @param[in] conn  The connection handle (unused)
+ * @param[in] attr  The attribute handle (unused)
+ * @param[in] ctxt  NimBLE's access context
+ * @param[in] arg   The ble_char_t of the characteristic
+ * @return 0, or the ATT error code.
+ */
 static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt* ctxt, void* arg) {
   (void)conn, (void)attr;
   if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
@@ -129,6 +158,14 @@ static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt*
   return sys_ble_on_write(arg, data, len);
 }
 
+/**
+ * @brief GATT read of a user description: the characteristic's name.
+ * @param[in] conn  The connection handle (unused)
+ * @param[in] attr  The attribute handle (unused)
+ * @param[in] ctxt  NimBLE's access context; the name is appended to its buffer
+ * @param[in] arg   The name, a NUL-terminated string
+ * @return 0, or the ATT error code when the buffer is full.
+ */
 static int dsc_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt* ctxt, void* arg) {
   (void)conn, (void)attr;
   return os_mbuf_append(ctxt->om, arg, strlen(arg)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -138,6 +175,11 @@ static int dsc_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt*
  * The table's definitions (NimBLE keeps pointing at them)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief A 16-bit UUID on the heap, for a GATT definition (freed by sys_ble_free_defs).
+ * @param[in] value The 16-bit UUID
+ * @return The UUID, NULL when out of memory.
+ */
 static ble_uuid_t* new_uuid16(uint16_t value) {
   ble_uuid16_t* u = malloc(sizeof(*u));
   if (u != NULL) {
@@ -205,10 +247,18 @@ void sys_ble_free_defs(struct ble_gatt_svc_def* svcs) {
  * The stack
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief NimBLE's reset callback: logs the reason.
+ * @param[in] reason NimBLE's reset reason code
+ */
 static void on_reset(int reason) {
   ESP_LOGW(TAG, "NimBLE reset, reason %d", reason);
 }
 
+/**
+ * @brief NimBLE is ready (sync callback): infers the address type, starts advertising, and hands over to the central link
+ * (sys_ble_central_on_sync).
+ */
 static void on_sync(void) {
   int rc = ble_hs_util_ensure_addr(0);
   if (rc == 0) {
@@ -223,14 +273,23 @@ static void on_sync(void) {
   ESP_LOGI(TAG, "advertising as \"%s\"", ble_svc_gap_device_name());
 }
 
+/**
+ * @brief The NimBLE host task: runs the host until it stops, then deletes the port.
+ * @param[in] arg Unused
+ */
 static void host_task(void* arg) {
   (void)arg;
   nimble_port_run();
   nimble_port_freertos_deinit();
 }
 
-// A new name of the board (SESSION_EV_IDENTITY, on the SYS lane's task) is the advertised one from here: the GAP name, and
-// the advertisement again with it.
+/**
+ * @brief A new name of the board (SESSION_IDENTITY_FILTER, on the SYS lane's task) is the advertised one from here: the
+ * GAP name, and the advertisement again with it.
+ * @param[in] event The identity event (unused)
+ * @param[in] ctx   Unused
+ * @return NULL, or ERR_BLE_STACK when NimBLE refuses the name.
+ */
 static err_h on_identity(const sys_event_t* event, void* ctx) {
   (void)event;
   (void)ctx;

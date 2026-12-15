@@ -1,3 +1,8 @@
+/**
+ * @file vm_obj_build.c
+ * @brief VM object and accessor construction engine (vm_obj_build.h).
+ */
+
 #include "vm_obj_build.h"
 #include <string.h>
 #include "vm_errors.h"
@@ -103,6 +108,13 @@ err_h vm_accessor_create(vm_accessor_t** out, uint16_t id, uint16_t root_obj_id,
   return NULL;
 }
 
+/**
+ * @brief Validates index position `pos` on `acc` and returns a writable pointer to that index slot.
+ * @param[in,out] acc Accessor handle.
+ * @param[in]     pos Step index (0 .. acc->count - 1).
+ * @param[out]    out Pointer to the step slot.
+ * @return NULL when valid, ERR_NULL_PTR, or ERR_VM_ACC_STEP_OOB.
+ */
 static inline MUST_USE err_h index_slot(vm_accessor_t* acc, uint8_t pos, vm_index_t** out) {
   ERR_CHECK(acc != NULL, ERR_NULL_PTR);
   if (pos >= acc->count || acc->indices == NULL) {

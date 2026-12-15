@@ -1,3 +1,7 @@
+/**
+ * @file sys_spi_errors.h
+ * @brief The errors of sys_spi_contract (MODULE_ID_SPI): the error map and its tags.
+ */
 #pragma once
 
 #include "errors.h"

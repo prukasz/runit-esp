@@ -10,6 +10,7 @@
 
 #include "err_log.h"
 
+/** @brief The sink set by err_set_sink; NULL: chains are only logged. */
 static err_sink_f s_sink;
 
 void err_set_sink(err_sink_f fn) {

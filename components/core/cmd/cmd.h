@@ -1,3 +1,12 @@
+/**
+ * @file cmd.h
+ * @brief Shared command contract for module routers, device drivers and contracts (cmd.md):
+ * the wire frame size every limit comes from, the header of every frame (cmd_hdr_t, its type byte, kinds and
+ * sources), the handler signature, the direction, and the inline reply helpers.
+ * Non-routing consumers (cmd_table.h, sys_device, drivers) include this header without pulling router.h.
+ * @usage static err_h my_read(void* ctx, cmd_in_t in, cmd_out_t* out) { return cmd_reply(out, &v, sizeof(v)); }
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -11,25 +20,21 @@ extern "C" {
 #endif
 
 /**
- * @file cmd.h
- * @brief Shared command contract for module routers, device drivers and contracts (CMD.MD):
- * the wire frame size every limit comes from, the header of every frame (cmd_hdr_t, its type byte, kinds and
- * sources), the handler signature, the direction, and the inline reply helpers.
- * Non-routing consumers (cmd_table.h, sys_device, drivers) include this header without pulling router.h.
- * @usage static err_h my_read(void* ctx, cmd_in_t in, cmd_out_t* out) { return cmd_reply(out, &v, sizeof(v)); }
+ * @brief The frame size (router.md "Frame size"): one for every link, buffer and stored frame, the same on the board and
+ * the client, so nothing is sized per link.
  */
-
-/* The frame size (ROUTER.MD "Frame size"): one for every link, buffer and stored frame, the same on the board and the
-   client, so nothing is sized per link. */
 //#ref-defines cmd_frame @alias Frame size @prefix CMD_
 #define CMD_FRAME_MAX 512u  //@alias Largest frame @description Bytes of a whole frame, its header included
 #define CMD_HEAD      5u    //@alias Frame header @description Bytes of a frame's header (cmd_hdr_t), before its data
 
-// What a frame carries after its header: a request's [dir][code | id + op][args], an answer's data, a PUSH's data.
+/**
+ * @brief The most data a frame carries after its header: a request's [dir][code | id + op][args], an answer's data, a
+ * PUSH's data.
+ */
 #define CMD_DATA_MAX (CMD_FRAME_MAX - CMD_HEAD)
 
 /* ----------------------------------------------------------------------------
- * The header of every frame and every packet (CMD.MD "The header"), wire format, never renumbered: what goes on a
+ * The header of every frame and every packet (cmd.md "The header"), wire format, never renumbered: what goes on a
  * provider's line and through the data matrix is the same bytes.
  *
  *   [type u8][src u8][key u8][seq u16 LE][data]
@@ -40,12 +45,13 @@ extern "C" {
  *   seq   a request's sender's counter, echoed by its answer; a PUSH's count of its class on its link; 0 for CONTROL
  * ------------------------------------------------------------------------- */
 
+/** @brief The bit groups of a frame's type byte (cmd_hdr_t.type): the flags, the answer's status and the kind. */
 //#ref-defines cmd_type @alias Frame type byte @prefix CMD_TYPE_
 #define CMD_TYPE_FLAGS  (3u << 0)  //@alias Flags @description Bits 0-1: ROUTER_FLAG_URGENT, ROUTER_FLAG_NOREPLY
 #define CMD_TYPE_STATUS (1u << 2)  //@alias Status @description Bit 2: an answer's router_status_e (OK, ERROR)
 #define CMD_TYPE_KIND   (3u << 6)  //@alias Kind @description Bits 6-7: cmd_kind_e
 
-/** @brief What a frame carries: (kind << 6) in its type byte. */
+/** @brief The kind of a frame: what it carries, stored in bits 6-7 of its type byte (CMD_TYPE_KIND). */
 //#ref-enum @alias Frame kind
 typedef enum {
   CMD_REQUEST = 0,  //@alias Request @description A command; its answer comes back with the same key and seq
@@ -54,11 +60,15 @@ typedef enum {
   CMD_CONTROL = 3,  //@alias Control @description The session's own: hello, ping, no session
 } cmd_kind_e;
 
+/** @brief The type byte of a frame of kind `kind` (cmd_kind_e). */
 #define CMD_TYPE(kind)    ((uint8_t)((kind) << 6))
+/** @brief The kind of a frame, from its type byte (cmd_kind_e). */
 #define CMD_KIND_OF(type) ((uint8_t)(((type) & CMD_TYPE_KIND) >> 6))
 
-/* Who made a frame (`src`): a board's id is its place in the project (a command sets it, NVS keeps it), a client (the
-   app, a test host) picks its own. 0 is none: a board with no id given, a frame no session has put on a line yet. */
+/**
+ * @brief Who made a frame (`src`): a board's id is its place in the project (a command sets it, NVS keeps it), a client
+ * (the app, a test host) picks its own. 0 is none: a board with no id given, a frame no session has put on a line yet.
+ */
 //#ref-defines cmd_src @alias Frame source @prefix CMD_SRC_
 #define CMD_SRC_NONE         0x00u  //@alias None @description No id: a board none was given to, a frame not yet on a line
 #define CMD_SRC_BOARD_FIRST  0x01u  //@alias First board @description Boards are 0x01..0xEF
@@ -103,12 +113,13 @@ static inline void cmd_push_head(uint8_t* packet, uint8_t key, uint8_t urgent) {
  */
 typedef MUST_USE err_h (*cmd_f)(void* ctx, cmd_in_t in, cmd_out_t* out);
 
-#define CMD_F_PARAMS void *ctx, cmd_in_t in, cmd_out_t *out  // for the macros that write a cmd_f
+/** @brief The parameter list of a cmd_f, for the macros that write one. */
+#define CMD_F_PARAMS void *ctx, cmd_in_t in, cmd_out_t *out
 
 /**
- * @brief Which side of a command a request runs: the byte after the root key of every request (ROUTER.MD "Wire
+ * @brief Which side of a command a request runs: the byte after the root key of every request (router.md "Wire
  * format"). A command has a read side, a write side or both; with both, the read answers what the write takes (the
- * mirror, ROUTER.MD). A write answers no data unless its command says otherwise.
+ * mirror, router.md). A write answers no data unless its command says otherwise.
  */
 //#ref-enum @alias Command Direction
 typedef enum {

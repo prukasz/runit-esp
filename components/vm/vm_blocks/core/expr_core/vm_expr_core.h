@@ -1,3 +1,7 @@
+/**
+ * @file vm_expr_core.h
+ * @brief The RPN bytecode expression engine shared by the EXPR (float) and EXPR_BIT (uint32) blocks.
+ */
 #pragma once
 
 #include "vm_block.h"
@@ -11,35 +15,51 @@
  *  RPN Bytecode Expression Engine (VM_BLK_EXPR for float, VM_BLK_EXPR_BIT for uint32): the part both blocks share.
  *  Evaluates custom_data bytecode using a stack machine and writes the result to Q.
  *
- *  The bytecode is checked once, at load (vm_verify_expr / vm_verify_expr_bit):
- *  every opcode known, every operand in range and wired, the stack never under-
- *  or overflows and ends with exactly one value. The evaluator trusts that and
+ *  The bytecode is checked once, at load (vm_verify_expr / vm_verify_expr_bit): every opcode known, every operand in
+ *  range and wired, the stack never under- or overflows and ends with exactly one value. The evaluator trusts that and
  *  only checks values (division by zero, domain, non-finite result).
  */
 
+/** @brief The most values the evaluation stack holds. */
 #define VM_EXPR_STACK_MAX 16
 
+/** @brief A constant of the bytecode: its bits as a u32, or as a float (4 bytes). */
 typedef union vm_expr_k_t {
-  uint32_t u;
-  float f;
+  uint32_t u;  /**< The constant as a u32 */
+  float f;  /**< The constant as a float */
 } vm_expr_k_t;
 _Static_assert(sizeof(vm_expr_k_t) == 4 && _Alignof(vm_expr_k_t) == 4, "vm_expr_k_t layout");
 
+/**
+ * @brief The custom data of an expression block: the constants, then the bytecode.
+ */
 typedef struct vm_expr_code_t {
-  uint8_t const_cnt;
-  uint8_t rt;
-  uint16_t code_len;
-  vm_expr_k_t consts[];
+  uint8_t const_cnt;  /**< Number of constants in `consts` */
+  uint8_t rt;  /**< Runtime flags: VM_EXPR_RT_* */
+  uint16_t code_len;  /**< Length of the bytecode, in bytes, after the constants */
+  vm_expr_k_t consts[];  /**< The constants; the bytecode follows them */
 } vm_expr_code_t;
 
 _Static_assert(sizeof(vm_expr_code_t) == 4, "header must stay 4 bytes for literal alignment");
 
+/** @brief Bit of `rt`: the last evaluation faulted (reported once); a successful one clears it. */
 #define VM_EXPR_RT_FAULTED 0x01u
 
+/**
+ * @brief The size of a code block: the header, the constants and the bytecode.
+ * @param[in] const_cnt Number of constants
+ * @param[in] code_len  Length of the bytecode, in bytes
+ * @return The size in bytes
+ */
 static inline size_t vm_expr_size(uint8_t const_cnt, uint16_t code_len) {
   return sizeof(vm_expr_code_t) + (size_t)const_cnt * sizeof(vm_expr_k_t) + (size_t)code_len;
 }
 
+/**
+ * @brief The bytecode of a code block, which follows its constants.
+ * @param[in] c The code block
+ * @return The first byte of the bytecode
+ */
 static inline const uint8_t* vm_expr_bytecode(const vm_expr_code_t* c) {
   return (const uint8_t*)&c->consts[c->const_cnt];
 }
@@ -47,6 +67,7 @@ static inline const uint8_t* vm_expr_bytecode(const vm_expr_code_t* c) {
 /* ==========================================================================
    Opcodes -- VM_BLK_EXPR (float). Stack notation: before -> after, top last.
    ========================================================================== */
+/** @brief The float expression opcodes (VM_BLK_EXPR); their stack effect and operand are in vm_expr_ops. */
 //#ref-enum @alias Expression Opcode
 typedef enum vm_expr_op_e {
   VM_EXPR_END = 0,  //@alias end @description Stop; the rest of the code is ignored.
@@ -114,6 +135,7 @@ typedef enum vm_expr_op_e {
 /* ==========================================================================
    Opcodes -- VM_BLK_EXPR_BIT (uint32)
    ========================================================================== */
+/** @brief The bitwise expression opcodes (VM_BLK_EXPR_BIT); their stack effect and operand are in vm_bit_ops. */
 //#ref-enum @alias Bit Expression Opcode
 typedef enum vm_bit_op_e {
   VM_BIT_END = 0,  //@alias end @description Stop; the rest of the code is ignored.
@@ -151,16 +173,21 @@ typedef enum vm_bit_op_e {
    Opcode table: stack effect and operand, per opcode. The load-time check
    walks the code with it; generate-vm-blocks.py publishes it.
    ========================================================================== */
-#define VM_EXPR_ARG_NONE  0u  // no operand byte
-#define VM_EXPR_ARG_INPUT 1u  // operand: input pin index (< in_cnt, wired)
-#define VM_EXPR_ARG_CONST 2u  // operand: constant index (< const_cnt)
+/** @brief The opcode takes no operand byte. */
+#define VM_EXPR_ARG_NONE  0u
+/** @brief The operand is an input pin index (< in_cnt, and wired). */
+#define VM_EXPR_ARG_INPUT 1u
+/** @brief The operand is a constant index (< const_cnt). */
+#define VM_EXPR_ARG_CONST 2u
 
+/** @brief The stack effect and operand kind of one opcode, for the load-time check. */
 typedef struct {
-  uint8_t pops;
-  uint8_t pushes;
-  uint8_t arg;  // VM_EXPR_ARG_*
+  uint8_t pops;  /**< Values the opcode pops */
+  uint8_t pushes;  /**< Values the opcode pushes */
+  uint8_t arg;  /**< The operand kind: VM_EXPR_ARG_* */
 } vm_expr_op_info_t;
 
+/** @brief The opcode table of EXPR (float): the stack effect and operand kind of each opcode. */
 static const vm_expr_op_info_t vm_expr_ops[VM_EXPR_OP_CNT] = {
     [VM_EXPR_END] = {0, 0, VM_EXPR_ARG_NONE},    [VM_EXPR_IN] = {0, 1, VM_EXPR_ARG_INPUT},
     [VM_EXPR_K] = {0, 1, VM_EXPR_ARG_CONST},     [VM_EXPR_DUP] = {1, 2, VM_EXPR_ARG_NONE},
@@ -189,6 +216,7 @@ static const vm_expr_op_info_t vm_expr_ops[VM_EXPR_OP_CNT] = {
     [VM_EXPR_NOT] = {1, 1, VM_EXPR_ARG_NONE},    [VM_EXPR_SEL] = {3, 1, VM_EXPR_ARG_NONE},
 };
 
+/** @brief The opcode table of EXPR_BIT (uint32): the stack effect and operand kind of each opcode. */
 static const vm_expr_op_info_t vm_bit_ops[VM_BIT_OP_CNT] = {
     [VM_BIT_END] = {0, 0, VM_EXPR_ARG_NONE},    [VM_BIT_IN] = {0, 1, VM_EXPR_ARG_INPUT},
     [VM_BIT_K] = {0, 1, VM_EXPR_ARG_CONST},     [VM_BIT_DUP] = {1, 2, VM_EXPR_ARG_NONE},
@@ -207,20 +235,51 @@ static const vm_expr_op_info_t vm_bit_ops[VM_BIT_OP_CNT] = {
 /* ==========================================================================
    Fault reasons (ERR_VM_EXPR_BAD_CODE at load, ERR_VM_EXPR_MATH at run time)
    ========================================================================== */
-#define VM_EXPR_BAD_HEADER    0u     // constants + code don't fit custom_len
-#define VM_EXPR_BAD_OPCODE    1u     // unknown opcode
-#define VM_EXPR_BAD_OPERAND   2u    // operand missing, out of range, or an unwired input
-#define VM_EXPR_BAD_UNDERFLOW 3u  // an opcode needs more values than the stack holds
-#define VM_EXPR_BAD_OVERFLOW  4u   // more than VM_EXPR_STACK_MAX values
-#define VM_EXPR_BAD_RESULT    5u     // the stack doesn't end with exactly one value
+/** @brief Load fault (ERR_VM_EXPR_BAD_CODE reason): the constants and the code do not fit the custom data. */
+#define VM_EXPR_BAD_HEADER    0u
+/** @brief Load fault: an unknown opcode. */
+#define VM_EXPR_BAD_OPCODE    1u
+/** @brief Load fault: an operand is missing, out of range, or an unwired input. */
+#define VM_EXPR_BAD_OPERAND   2u
+/** @brief Load fault: an opcode needs more values than the stack holds. */
+#define VM_EXPR_BAD_UNDERFLOW 3u
+/** @brief Load fault: the stack would hold more than VM_EXPR_STACK_MAX values. */
+#define VM_EXPR_BAD_OVERFLOW  4u
+/** @brief Load fault: the stack does not end with exactly one value. */
+#define VM_EXPR_BAD_RESULT    5u
 
+/** @brief Run-time fault (ERR_VM_EXPR_MATH reason): division by zero, also a root of order 0 or a reciprocal of 0. */
 #define VM_EXPR_MATH_DIV0       0u
+/** @brief Run-time fault: a value outside the domain of the operation (a negative square root, log of 0 or less). */
 #define VM_EXPR_MATH_DOMAIN     1u
+/** @brief Run-time fault: the result is not a finite number. */
 #define VM_EXPR_MATH_NOT_FINITE 2u
 
-/* Load-time check of a block's bytecode against an opcode table (the blocks' vm_verify_* call it). */
+/**
+ * @brief Load-time check of a block's bytecode against an opcode table. The blocks' vm_verify_* functions call it.
+ * The first problem found is reported with its pc and opcode (ERR_VM_EXPR_BAD_CODE); the load then fails.
+ * @param[in] b      The block (its custom data is the code block, its inputs are the wired ones)
+ * @param[in] ops    The opcode table: vm_expr_ops or vm_bit_ops
+ * @param[in] op_cnt The number of opcodes in `ops`
+ * @return true when the bytecode is valid; false after reporting the first problem
+ */
 bool vm_expr_check(vm_block_h b, const vm_expr_op_info_t* ops, uint8_t op_cnt);
 
-/* The evaluators: only run code vm_expr_check() accepted. False when the block failed (reported). */
+/**
+ * @brief Evaluates a float formula. Runs only code that vm_expr_check() accepted: opcodes, operands and stack depth
+ * are not checked again, values are. A math fault is reported once, until a successful evaluation.
+ * @param[in]  b   The block
+ * @param[in,out] c The code block (its rt flags)
+ * @param[out] out The result, when true is returned
+ * @return true with the result in `out`; false when the block failed (reported, or marked failed)
+ */
 bool vm_expr_eval_f(vm_block_h b, vm_expr_code_t* c, float* out);
+
+/**
+ * @brief Evaluates a bitwise formula over u32 values. Runs only code that vm_expr_check() accepted.
+ * @param[in]  b   The block
+ * @param[in,out] c The code block
+ * @param[out] out The result, when true is returned
+ * @return true with the result in `out`; false when an input could not be read (reported on the block)
+ */
 bool vm_expr_eval_bit(vm_block_h b, vm_expr_code_t* c, uint32_t* out);

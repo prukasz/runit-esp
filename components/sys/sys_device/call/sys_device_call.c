@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_call.c
+ * @brief The device registry's calls: who calls whom, the interceptors, the call path to a device's op (local, remote
+ * or a step), the events held until the task's locks are let go, and the sweeps (one op on every device).
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -23,6 +29,7 @@ typedef struct call_frame_s {
   uint8_t id;                     // device whose op runs on this frame, or SYS_DEVICE_ID_NONE if invalid
 } call_frame_t;
 
+/** @brief The innermost call frame of this task; NULL outside any call. */
 static __thread const call_frame_t* s_frame;
 
 uint8_t sys_device_caller(void) {
@@ -40,13 +47,22 @@ bool sys_device_self_suspended(void) {
 /* The safe-state gate: the SUSPEND sweeps running now, on any task. While it is not 0 a write that comes from no
  * device and a CREATE are refused on every device, so nothing starts an output the sweep has not reached yet. A
  * device's own calls pass: a suspend() hook reaches the devices it uses, which are suspended after it. */
-static uint32_t s_safe_gate;  // atomics only
+/** @brief Number of SUSPEND sweeps running now (the safe-state gate); atomics only. */
+static uint32_t s_safe_gate;
 
+/**
+ * @brief Counts a SUSPEND sweep into or out of the safe-state gate.
+ * @param[in] enter true when the sweep starts, false when it ends
+ */
 static void safe_gate(bool enter) {
   (void)__atomic_add_fetch(&s_safe_gate, enter ? 1u : (uint32_t)-1, __ATOMIC_ACQ_REL);
 }
 
-// Whether the call this task makes now is one the safe-state gate refuses: it comes from no device.
+/**
+ * @brief Whether the safe-state gate refuses the call this task makes now: a SUSPEND sweep runs and the call comes
+ * from no device.
+ * @return true when the call is refused by the gate
+ */
 static bool gated(void) {
   return __atomic_load_n(&s_safe_gate, __ATOMIC_ACQUIRE) != 0 && sys_device_caller() == SYS_DEVICE_ID_NONE;
 }
@@ -59,13 +75,16 @@ static bool gated(void) {
  * stack, only while the call is intercepted. */
 #define INTERCEPT_MAX 32u
 
+/** @brief One interceptor: its contract and its two stages. */
 typedef struct {
-  uint8_t contract;
-  sys_device_interceptor_f fn;       // before the device
-  sys_device_intercept_done_f done;  // after it; NULL: none
+  uint8_t contract;                  /**< The contract whose ops it sees */
+  sys_device_interceptor_f fn;       /**< Before the device */
+  sys_device_intercept_done_f done;  /**< After it; NULL: none */
 } interceptor_t;
 
+/** @brief The interceptors set at boot, one per contract (see sys_device_set_interceptor). */
 static interceptor_t s_interceptors[CONFIG_SYS_DEVICE_INTERCEPTORS];
+/** @brief How many entries of s_interceptors are in use. */
 static uint32_t s_interceptor_count;
 
 err_h sys_device_set_interceptor(uint8_t contract, sys_device_interceptor_f fn, sys_device_intercept_done_f done) {
@@ -78,6 +97,11 @@ err_h sys_device_set_interceptor(uint8_t contract, sys_device_interceptor_f fn, 
   return NULL;
 }
 
+/**
+ * @brief The interceptor of the contract of `op`.
+ * @param[in] op Op number, SYS_DEVICE_OP(contract, n)
+ * @return The interceptor, NULL when its contract has none
+ */
 static const interceptor_t* find_interceptor(uint16_t op) {
   for (uint32_t i = 0; i < s_interceptor_count; i++) {
     if (s_interceptors[i].contract == (uint8_t)(op >> 8)) {
@@ -95,7 +119,7 @@ static const interceptor_t* find_interceptor(uint16_t op) {
 typedef struct {
   bool routed;  /**< A command: a LOCAL op is refused on every device */
   bool step;    /**< A step: try-lock only and skip when suspended or gated */
-  bool sweep;   /**< From sys_device_sweep(): tell only of CREATED/REMOVED per device */
+  bool sweep;   /**< From sys_device_sweep(): no SUSPENDED / RESUMED / RESET per device (the sweep tells of those once) */
   uint8_t gen;  /**< Generation check (step or deliver): 0 for any other call */
 } how_t;
 
@@ -111,12 +135,23 @@ typedef struct {
   void* instance;  /**< The driver's struct, kept alive by the count (REMOVE drains it) */
 } unlocked_t;
 
-/* The device's stage, with the lock of its slot held. CREATE / CREATE_REMOTE make the slot a device; a registry op
- * runs on the device's ID (any state); a type's op on the driver's struct, a write only while not suspended (ALWAYS
- * aside) and not refused by the safe-state gate. A LOCAL op (its args carry a pointer) is refused to a command
+/**
+ * @brief The device's stage of a call, with the lock of its slot held. CREATE / CREATE_REMOTE make the slot a device; a
+ * registry op runs on the device's ID (any state); a type's op on the driver's struct, a write only while not suspended
+ * (ALWAYS aside) and not refused by the safe-state gate. A LOCAL op (its args carry a pointer) is refused to a command
  * (`routed`) and to a remote device. A remote device's type op is checked here and not run: `*remote` gets where it
  * goes, the caller sends it. A NOLOCK op is checked here, counted in flight and not run: `*later` gets it, the caller
- * runs it without the lock. */
+ * runs it without the lock.
+ * @param[in]  id     Device ID
+ * @param[in]  dir    cmd_dir_e: the read or the write side
+ * @param[in]  op     Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]  in     The op's payload
+ * @param[out] out    The answer
+ * @param[in]  routed true for a command (sys_device_call_routed)
+ * @param[out] remote Set for a remote device's call: where it goes and the op's flags
+ * @param[out] later  Set for a NOLOCK op: the handler to run after the lock is let go
+ * @return NULL, or the error of the checks or of the op
+ */
 static err_h run_locked(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out, bool routed,
                         remote_call_t* remote, unlocked_t* later) {
   if (op == CONTRACT_SYS_DEVICE_OP_CREATE || op == CONTRACT_SYS_DEVICE_OP_CREATE_REMOTE) {
@@ -148,8 +183,16 @@ static err_h run_locked(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_o
   return fn(sys_device_slot_instance(id), in, out);
 }
 
-/* What happened to a device: the change of its slot across one op (taken under its lock), or a RESET of its type that
- * worked. 0 when nothing did. A remote device's RESET is its board's to tell (its events come over). */
+/**
+ * @brief What happened to a device: the change of its slot across one op (taken under its lock), or a RESET of its
+ * type that worked. A remote device's RESET is its board's to tell (its events come over).
+ * @param[in] id            Device ID
+ * @param[in] op            The op that ran
+ * @param[in] was_installed Whether the device existed before the op
+ * @param[in] was_suspended Whether the device was suspended before the op
+ * @param[in] err           The op's error, NULL when it worked
+ * @return The SYS_DEVICE_EV_* of the change, 0 when nothing happened
+ */
 static uint32_t change_of(uint8_t id, uint16_t op, bool was_installed, bool was_suspended, err_h err) {
   const bool installed = sys_device_slot_is_installed(id);
   if (installed != was_installed) {
@@ -165,10 +208,15 @@ static uint32_t change_of(uint8_t id, uint16_t op, bool was_installed, bool was_
   return 0;
 }
 
-/* Published after the lock is let go, inside the call: it goes into the task's hold with the events of the op and
- * reaches the listeners when the task's outermost call is over, so a listener may call the registry; its failure is
- * not the op's. `source` is the device, or SYS_DEVICE_ID_NONE for a sweep; `gen` is the slot's generation, taken under
- * the lock (CREATED: the new device's; REMOVED: the removed one's, which the free slot keeps). */
+/**
+ * @brief Publishes a change of a device after its lock is let go: it goes into the task's hold with the events of the
+ * op and reaches the listeners when the task's outermost call is over, so a listener may call the registry. Its
+ * failure is not the op's.
+ * @param[in] source SYS_DEVICE_ID_NONE for a sweep, else the device
+ * @param[in] change The SYS_DEVICE_EV_* to publish; 0 publishes nothing
+ * @param[in] gen   The slot's generation, taken under the lock (CREATED: the new device's; REMOVED: the removed one's,
+ *                  which the free slot keeps)
+ */
 static void publish_change(uint8_t source, uint32_t change, uint8_t gen) {
   switch (change) {
     case SYS_DEVICE_EV_CREATED:
@@ -191,10 +239,19 @@ static void publish_change(uint8_t source, uint32_t change, uint8_t gen) {
   }
 }
 
-/* The device's stage of a call. A remote device's call goes to the hook after the lock: it waits for another board,
- * and that board's events come back on a task that may call this device. A NOLOCK op runs after the lock too, counted
- * in flight. What the op changed is published after the lock. A step takes the lock only when it is free and runs only
- * on the device it is for; else it is skipped, with no error. */
+/**
+ * @brief The device's stage of a call. A remote device's call goes to the hook after the lock: it waits for another
+ * board, and that board's events come back on a task that may call this device. A NOLOCK op runs after the lock too,
+ * counted in flight. What the op changed is published after the lock. A step takes the lock only when it is free and
+ * runs only on the device it is for; else it is skipped, with no error.
+ * @param[in]     id   Device ID
+ * @param[in]     dir  cmd_dir_e
+ * @param[in]     op   Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]     in   The op's payload
+ * @param[in,out] out  The answer
+ * @param[in]     how  How the call is made (command, step, sweep, generation check)
+ * @return NULL when done or skipped, else the error of the op or of the remote hook
+ */
 static err_h call_device(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out, const how_t* how) {
   remote_call_t remote = {0};
   unlocked_t later = {0};
@@ -231,8 +288,17 @@ static err_h call_device(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_
   return sys_device_remote_send(id, &remote.where, dir, op, remote.op_flags, in, out);
 }
 
-/* One call (outermost or nested): ensures a non-NULL answer buffer, links this call's frame onto `s_frame`, runs
- * any contract interceptor around the device call, and wraps any error in ERR_DEV_OP + ERR_DEV_ID. */
+/**
+ * @brief One call, outermost or nested: ensures a non-NULL answer buffer, links this call's frame onto `s_frame`, runs
+ * any contract interceptor around the device call, and wraps any error in ERR_DEV_OP + ERR_DEV_ID.
+ * @param[in]     id   Device ID
+ * @param[in]     dir  cmd_dir_e
+ * @param[in]     op   Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]     in   The op's payload
+ * @param[in,out] out  The answer, NULL for none
+ * @param[in]     how  How the call is made
+ * @return NULL, or the error wrapped in ERR_DEV_OP and ERR_DEV_ID
+ */
 static err_h call_exec(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out, const how_t* how) {
   cmd_out_t none = {0};  // no answer wanted: a handler still gets a buffer, one that holds nothing
   cmd_out_t* answer = out != NULL ? out : &none;
@@ -267,10 +333,19 @@ static err_h call_exec(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_ou
   return err;
 }
 
-/* The task's outermost call: it holds no lock of a slot before it and none after it. The events published by the ops
- * under it (and the registry's own) are held on this frame and delivered when the last lock is gone, so an inline
+/**
+ * @brief The task's outermost call: it holds no lock of a slot before it and none after it. The events published by the
+ * ops under it (and the registry's own) are held on this frame and delivered when the last lock is gone, so an inline
  * listener runs in this task and may take the lock of any device, the publisher's and the caller's included. Not
- * inlined: only this frame pays for the room. */
+ * inlined: only this frame pays for the room.
+ * @param[in]     id   Device ID
+ * @param[in]     dir  cmd_dir_e
+ * @param[in]     op   Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]     in   The op's payload
+ * @param[in,out] out  The answer, NULL for none
+ * @param[in]     how  How the call is made
+ * @return As call_exec
+ */
 static __attribute__((noinline)) err_h call_outermost(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out,
                                                       const how_t* how) {
   uint32_t room[CONFIG_SYS_DEVICE_EVENT_HOLD_BYTES / 4];
@@ -281,6 +356,16 @@ static __attribute__((noinline)) err_h call_outermost(uint8_t id, uint8_t dir, u
   return err;
 }
 
+/**
+ * @brief Runs a call as the outermost one of the task, or nested in the call already running on it.
+ * @param[in]     id   Device ID
+ * @param[in]     dir  cmd_dir_e
+ * @param[in]     op   Op number, SYS_DEVICE_OP(contract, n)
+ * @param[in]     in   The op's payload
+ * @param[in,out] out  The answer, NULL for none
+ * @param[in]     how  How the call is made
+ * @return As call_exec
+ */
 static inline err_h call_dispatch(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out, const how_t* how) {
   return s_frame == NULL ? call_outermost(id, dir, op, in, out, how) : call_exec(id, dir, op, in, out, how);
 }
@@ -340,10 +425,14 @@ err_h sys_device_read(uint8_t id, uint16_t op, const void* args, uint32_t args_l
  * A sweep: one op on every device
  * ------------------------------------------------------------------------- */
 
-/* The devices in the order of the declared uses, a device before the ones it uses: every round takes the devices no
+/**
+ * @brief Orders the installed devices for a sweep: a device before the ones it uses. Every round takes the devices no
  * device left uses. A use can't close into a cycle (ERR_DEV_CYCLE), so a round always takes one; should the masks be
  * read while they change, the rest is taken as it is and the sweep still ends. A snapshot: a device created or removed
- * meanwhile is another call's. */
+ * meanwhile is another call's.
+ * @param[out] order Receives the device IDs in sweep order; room for SYS_DEVICE_COUNT entries
+ * @return How many IDs were written
+ */
 static uint32_t sweep_order(uint8_t* order) {
   uint64_t left = sys_device_slot_installed();
   uint32_t n = 0;
@@ -366,7 +455,13 @@ static uint32_t sweep_order(uint8_t* order) {
   return n;
 }
 
-// Whether the sweep of `op` leaves device `id` out: REMOVE a board device, RESET a device whose type has none.
+/**
+ * @brief Whether the sweep of `op` leaves device `id` out: REMOVE leaves a board device, RESET a device whose type has
+ * no RESET side.
+ * @param[in] id Device ID
+ * @param[in] op CONTRACT_SYS_DEVICE_OP_SUSPEND, _RESUME, _RESET or _REMOVE
+ * @return true when the device is skipped
+ */
 static bool sweep_skips(uint8_t id, uint16_t op) {
   if (op == CONTRACT_SYS_DEVICE_OP_REMOVE) {
     return sys_device_slot_is_system(id);
@@ -377,6 +472,11 @@ static bool sweep_skips(uint8_t id, uint16_t op) {
   return false;
 }
 
+/**
+ * @brief The change a sweep reports once for all its devices.
+ * @param[in] op The sweep's op
+ * @return SYS_DEVICE_EV_SUSPENDED, _RESUMED or _RESET; 0 for REMOVE (each device reports its own REMOVED)
+ */
 static uint32_t sweep_event(uint16_t op) {
   switch (op) {
     case CONTRACT_SYS_DEVICE_OP_SUSPEND:

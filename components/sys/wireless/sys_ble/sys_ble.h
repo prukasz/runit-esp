@@ -1,3 +1,11 @@
+/**
+ * @file sys_ble.h
+ * @brief The board's BLE link (NimBLE, sys_ble.md): the peripheral that the app connects to, with a GATT table of
+ * 16-bit services and characteristics that changes at run time (its router, MODULE_ID_BLE), and the outgoing central
+ * link to another board. A characteristic is a way in (the peer writes it) and out (notify / indicate); one hook per
+ * characteristic hears both its writes and the link's state. Nothing here knows providers or the runIT service:
+ * provider_ble makes the characteristics of a provider (sys_ble.md), the board's composition the first ones.
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -11,20 +19,12 @@
 extern "C" {
 #endif
 
-/**
- * @file sys_ble.h
- * @brief The board's BLE peripheral (NimBLE): a GATT table of 16-bit services and characteristics that changes at run
- * time (its router, MODULE_ID_BLE). A characteristic is a way in (the peer writes it) and out (notify / indicate);
- * one hook per characteristic hears both its writes and the link's state. Nothing here knows providers or the runIT
- * service: provider_ble makes the characteristics of a provider (SYS_BLE.MD), the board's composition the first ones.
- */
-
-/* Flags of a service (sys_ble_service_create, LIST) */
+/** @brief Flags of a service (sys_ble_service_create, LIST). */
 //#ref-defines ble_svc_flag @alias BLE service flags @prefix SYS_BLE_SVC_
 #define SYS_BLE_SVC_PRIMARY (1u << 0)  //@alias Primary @description A primary service
 #define SYS_BLE_SVC_LOCKED  (1u << 1)  //@alias Locked @description LIST only: the board's own, no change, no removal
 
-/* Flags of a characteristic (sys_ble_char_create, LIST) */
+/** @brief Flags of a characteristic (sys_ble_char_create, LIST). */
 //#ref-defines ble_chr_flag @alias BLE characteristic flags @prefix SYS_BLE_CHR_
 #define SYS_BLE_CHR_WRITE    (1u << 0)  //@alias Write @description The peer writes it
 #define SYS_BLE_CHR_INDICATE (1u << 1)  //@alias Indicate @description Out as indications

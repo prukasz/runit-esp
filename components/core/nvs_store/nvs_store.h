@@ -1,8 +1,6 @@
-#pragma once
-
 /**
  * @file nvs_store.h
- * @brief The board's non-volatile store (NVS_STORE.MD), the one every module keeps its values through: named values
+ * @brief The board's non-volatile store (nvs_store.md), the one every module keeps its values through: named values
  * (blobs) in namespaces of a partition, and a JSON file of chunks built on them. No type of an implementation here:
  * each call goes to the build's implementation through its interface (nvs_store_iface.h); this chip's is esp/
  * (ESP-IDF's nvs_flash).
@@ -10,6 +8,8 @@
  *        ERR_TRY(nvs_store_open("nvs", "board_id", &ns));
  *        ERR_TRY(nvs_store_set(ns, "id", &id, sizeof(id)));
  */
+
+#pragma once
 
 #include <stdint.h>
 
@@ -116,7 +116,8 @@ MUST_USE err_h nvs_store_json_open(nvs_store_json_t* file, const char* partition
  * @param[in]     offset Must be the file's length: a chunk sent twice is refused
  * @param[in]     data   The chunk
  * @param[in]     len    Chunk size in bytes
- * @return ERR_BAD_OFFSET, ERR_BAD_ARG: no data, or the file has every chunk it can have
+ * @return NULL; ERR_BAD_OFFSET (offset is not the file's length), ERR_BAD_ARG (no data, or len is 0),
+ *         ERR_FULL (the file has every chunk it can have), the store's error
  */
 MUST_USE err_h nvs_store_json_append(nvs_store_json_t* file, uint32_t offset, const uint8_t* data, uint32_t len);
 

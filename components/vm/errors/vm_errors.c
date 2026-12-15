@@ -1,10 +1,16 @@
+/**
+ * @file vm_errors.c
+ * @brief Registers the VM's error table and defines the cold-path builders of its errors (vm_errors.h).
+ */
 #include "vm_errors.h"
 
 #include "vm_obj.h"
 
 ERR_MODULE_DEFINE(MODULE_ID_VM, ERR_VM_MAP)
 
-// A 32-bit index in a 16-bit field: saturated, so a huge one still reads as past the end, not as a small one.
+/** @brief Saturates a 32-bit index to 16 bits: a huge index still reads as past the end, not as a small one.
+ * @param v Index to saturate.
+ * @return `v`, or UINT16_MAX when it does not fit. */
 static inline uint16_t sat_u16(uint32_t v) {
   return (uint16_t)(v > UINT16_MAX ? UINT16_MAX : v);
 }

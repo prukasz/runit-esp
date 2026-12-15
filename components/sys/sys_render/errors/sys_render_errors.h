@@ -1,9 +1,12 @@
+/**
+ * @file sys_render_errors.h
+ * @brief Errors of sys_render (MODULE_ID_RENDER): install, the pool and the draw buffers, and the
+ * display it draws on (`id`).
+ */
 #pragma once
 
 #include "errors.h"
 #include "sys_render_id.h"
-
-/* Errors of sys_render (MODULE_ID_RENDER): install, the pool and the draw buffers, the display it draws on (`id`). */
 
 #define ERR_SYS_RENDER_MAP(X, M)                                                                                                                                                       \
   X(M, ERR_RENDER_ALREADY_INSTALLED,        1,  ERR_SEV_MEDIUM,   {}) /* install while installed: reset first */                                                                       \

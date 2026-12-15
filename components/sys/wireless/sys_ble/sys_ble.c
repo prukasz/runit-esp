@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble.c
+ * @brief The BLE registry (sys_ble): the staged GATT table, the hooks of the characteristics, the NimBLE events and the
+ *        BLE task. The NimBLE calls are in sys_ble_stack.c, the outgoing central link in sys_ble_central.c.
+ */
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,21 +17,31 @@ ERR_MODULE_DEFINE(MODULE_ID_BLE, ERR_SYS_BLE_MAP)
 #define SEND_POLL_MS   2u   // sys_ble_send: poll interval while the TX buffer is full
 #define NOMEM_RETRY_MS 10u  // NimBLE out of buffers: the packet again
 
+/** @brief The BLE state: the staged services, the connection, the pending apply. Guarded by g_ble_lock. */
 ble_t g_ble = {.mtu = BLE_ATT_MTU_DFLT};
+/** @brief Guards g_ble and the registry. Released around the NimBLE calls that wait on the host. */
 U_MUTEX_DEFINE(g_ble_lock);
-// Held while a hook is called, taken before g_ble_lock: a hook let go is never called after (sys_ble_hook waits on
-// it). Not g_ble_lock itself: a hook may send (sys_ble_send takes that).
+/**
+ * @brief Held while a hook is called, taken before g_ble_lock: a hook let go is never called after (sys_ble_hook waits
+ * on it). Not g_ble_lock itself: a hook may send (sys_ble_send takes that).
+ */
 U_MUTEX_DEFINE(g_ble_calls);
+/** @brief Wakes the BLE task. */
 U_BINARY_SEM_DEFINE(g_ble_wake);
+/** @brief The BLE task: its stack and TCB (CONFIG_SYS_BLE_TASK_STACK); started by sys_ble_start. */
 U_TASK_DEFINE(ble_task_h, CONFIG_SYS_BLE_TASK_STACK);
 
-static uint8_t s_item[CMD_FRAME_MAX];   // BLE task only: the item being sent
-static uint8_t s_pkt[BLE_ATT_MTU_MAX];  // BLE task only: one packet of it
+/** @brief The item the BLE task is sending (BLE task only). */
+static uint8_t s_item[CMD_FRAME_MAX];
+/** @brief One packet of s_item (BLE task only). */
+static uint8_t s_pkt[BLE_ATT_MTU_MAX];
 
+/** @brief Takes g_ble_lock. */
 static void lock(void) {
   xSemaphoreTake(g_ble_lock, portMAX_DELAY);
 }
 
+/** @brief Gives g_ble_lock back. */
 static void unlock(void) {
   xSemaphoreGive(g_ble_lock);
 }
@@ -35,6 +50,7 @@ void sys_ble_wake(void) {
   xSemaphoreGive(g_ble_wake);
 }
 
+/** @brief Wakes the BLE task (same as sys_ble_wake). */
 static void wake(void) {
   sys_ble_wake();
 }
@@ -43,6 +59,11 @@ static void wake(void) {
  * Registry (the caller holds the lock). Lookups skip what is being removed: its UUIDs are free for the same batch.
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Finds a service by UUID, skipping the ones being removed. The caller holds g_ble_lock.
+ * @param[in] uuid The service UUID
+ * @return The service, NULL when there is none.
+ */
 static ble_svc_t* find_svc(uint16_t uuid) {
   ble_svc_t* s;
   LL_FOREACH(g_ble.services, s) {
@@ -53,6 +74,13 @@ static ble_svc_t* find_svc(uint16_t uuid) {
   return NULL;
 }
 
+/**
+ * @brief Finds a characteristic by UUID in a service that is not being removed, skipping characteristics being removed.
+ * The caller holds g_ble_lock.
+ * @param[in]  uuid The characteristic UUID
+ * @param[out] svc  Written with the service it is in, when found; may be NULL
+ * @return The characteristic, NULL when there is none.
+ */
 static ble_char_t* find_char(uint16_t uuid, ble_svc_t** svc) {
   ble_svc_t* s;
   LL_FOREACH(g_ble.services, s) {
@@ -69,6 +97,10 @@ static ble_char_t* find_char(uint16_t uuid, ble_svc_t** svc) {
   return NULL;
 }
 
+/**
+ * @brief Frees a characteristic: its TX ring buffer, its frame buffer and its name.
+ * @param[in] c The characteristic, unlinked from its service already
+ */
 static void free_char(ble_char_t* c) {
   if (c->tx != NULL) {
     vRingbufferDelete(c->tx);
@@ -78,6 +110,10 @@ static void free_char(ble_char_t* c) {
   free(c);
 }
 
+/**
+ * @brief Frees a service with its characteristics and its definitions, and unlinks it from the table.
+ * @param[in] s The service
+ */
 static void free_svc(ble_svc_t* s) {
   sys_ble_free_defs(s->def);
   ble_char_t *c, *tmp;
@@ -88,6 +124,10 @@ static void free_svc(ble_svc_t* s) {
   free(s);
 }
 
+/**
+ * @brief Records that a service is live in NimBLE: registered, not dirty, its characteristics no longer adding.
+ * @param[in,out] s The service
+ */
 static void mark_registered(ble_svc_t* s) {
   s->registered = true;
   s->dirty = false;
@@ -101,9 +141,11 @@ static void mark_registered(ble_svc_t* s) {
  * Hooks
  * ------------------------------------------------------------------------- */
 
-/* Tells each hook the link's state it has not heard yet, one at a time, outside the lock and under g_ble_calls: up
- * while a client is connected, down once it leaves or the characteristic goes; a gone characteristic's hook is let
- * go. */
+/**
+ * @brief Tells each hook the link's state it has not heard yet, one at a time, outside the lock and under g_ble_calls:
+ * up while a client is connected, down once it leaves or the characteristic goes. A gone characteristic's hook is let
+ * go. Returns when every hook is told.
+ */
 static void tell_hooks(void) {
   while (true) {
     sys_ble_rx_f cb = NULL;
@@ -207,6 +249,15 @@ err_h sys_ble_service_remove(uint16_t uuid) {
   return NULL;
 }
 
+/**
+ * @brief Makes a characteristic with its TX ring buffer, its name and, when it is framed and written by the peer, its
+ * frame buffer.
+ * @param[in] uuid  The characteristic UUID
+ * @param[in] flags SYS_BLE_CHR_*
+ * @param[in] tx    Its TX buffer in bytes; 0 = none
+ * @param[in] name  Its user description, copied; NULL or "" = none
+ * @return The characteristic, NULL when out of memory.
+ */
 static ble_char_t* new_char(uint16_t uuid, uint8_t flags, uint16_t tx, const char* name) {
   ble_char_t* c = calloc(1, sizeof(*c));
   if (c == NULL) {
@@ -340,7 +391,11 @@ err_h sys_ble_list(cmd_out_t* out) {
  * Sync: the staged table -> NimBLE (the BLE task, under the lock)
  * ------------------------------------------------------------------------- */
 
-// NimBLE calls that wait on the host run without the lock: the GATT callbacks take it while the host is locked.
+/**
+ * @brief Deletes a service from NimBLE with g_ble_lock released: the GATT callbacks take it while the host is locked.
+ * @param[in] uuid The service UUID
+ * @return The error of sys_ble_stack_delete.
+ */
 static err_h delete_unlocked(uint16_t uuid) {
   unlock();
   err_h err = sys_ble_stack_delete(uuid);
@@ -348,6 +403,12 @@ static err_h delete_unlocked(uint16_t uuid) {
   return err;
 }
 
+/**
+ * @brief Brings one service in line with the staged table. A live service that is not dirty is left alone. Otherwise
+ * it is deleted from NimBLE when live, its removed characteristics are freed, and it is added again.
+ * @param[in,out] s The service
+ * @return NULL, or the error of the rebuild; a failed rebuild is tried again by the next sync.
+ */
 static err_h sync_svc(ble_svc_t* s) {
   if (s->registered && !s->dirty) {
     return NULL;
@@ -384,7 +445,11 @@ static err_h sync_svc(ble_svc_t* s) {
   return NULL;
 }
 
-// Removals first: a service removed and created again in one batch has the same UUID.
+/**
+ * @brief Puts the staged table live in NimBLE (BLE task, under g_ble_lock): the removals first, as a service removed and
+ * created again in one batch has the same UUID, then each service (sync_svc).
+ * @return NULL, or the first error of a rebuild.
+ */
 static err_h sync(void) {
   ble_svc_t *s, *tmp;
   LL_FOREACH_SAFE(g_ble.services, s, tmp) {
@@ -405,9 +470,13 @@ static err_h sync(void) {
  * TX (the BLE task sends what sys_ble_send queued)
  * ------------------------------------------------------------------------- */
 
-// Whether a frame that may be lost (SPARE) is refused: the TX buffer holds frames of CMD_FRAME_MAX, and half of them are
-// kept for what may not be lost. Counted in frames: the free bytes of a no-split buffer are only the longest run it has,
-// which a half-used ring has less than half of.
+/**
+ * @brief Whether a frame that may be lost (CMD_SEND_SPARE) is refused: the TX buffer holds frames of CMD_FRAME_MAX, and
+ * half of them are kept for what may not be lost. Counted in frames: the free bytes of a no-split buffer are only the
+ * longest run it has, which a half-used ring has less than half of.
+ * @param[in] c The characteristic, with a TX buffer
+ * @return true when the spare frame is refused.
+ */
 static bool spare_refused(const ble_char_t* c) {
   const uint32_t frames = c->tx_size / (CMD_FRAME_MAX + 8u);
   UBaseType_t waiting = 0;
@@ -452,6 +521,7 @@ err_h sys_ble_send(uint16_t uuid, cmd_in_t data, uint8_t flags, uint32_t wait_ms
   return NULL;
 }
 
+/** @brief Where the BLE task sends an item: the connection, the value handle and how to send it (BLE task only). */
 typedef struct {
   uint16_t conn;
   uint16_t val_handle;
@@ -460,9 +530,15 @@ typedef struct {
   bool framed;
 } out_t;
 
+/** @brief Whether the current notify failure streak has been reported already (BLE task only). */
 static bool s_notify_err_reported;
 
-// One packet of s_pkt; again while NimBLE has no buffer and the link is the same. False when it can't go.
+/**
+ * @brief Sends one packet of s_pkt; again while NimBLE has no buffer and the link is the same.
+ * @param[in] o   Where it goes
+ * @param[in] len The packet's bytes, fragment header included
+ * @return true when NimBLE took it; false when it cannot go (the link changed, or NimBLE refused it).
+ */
 static bool send_packet(const out_t* o, uint32_t len) {
   int rc;
   while ((rc = sys_ble_stack_notify(o->conn, o->val_handle, s_pkt, len, o->indicate)) == BLE_HS_ENOMEM) {
@@ -485,7 +561,11 @@ static bool send_packet(const out_t* o, uint32_t len) {
   return rc == 0;
 }
 
-// The item in s_item as packets: each with the fragment header on a framed characteristic.
+/**
+ * @brief Sends the item in s_item as packets: each with the fragment header on a framed characteristic.
+ * @param[in] o   Where it goes
+ * @param[in] len The item's length in bytes
+ */
 static void send_item(const out_t* o, uint32_t len) {
   const uint32_t hdr = o->framed ? 1u : 0u;
   const uint32_t chunk = o->room - hdr;
@@ -502,7 +582,11 @@ static void send_item(const out_t* o, uint32_t len) {
   }
 }
 
-// One queued item into s_item, under the lock (no node leaves it): its length, 0 when none is ready.
+/**
+ * @brief Takes one queued item of a subscribed characteristic into s_item. The caller holds g_ble_lock.
+ * @param[out] o Where the item goes; written when one is taken
+ * @return The item's length, 0 when none is ready.
+ */
 static uint32_t take_item(out_t* o) {
   if (!g_ble.connected) {
     return 0;
@@ -531,7 +615,12 @@ static uint32_t take_item(out_t* o) {
   return 0;
 }
 
-// Ticks until `at`, 0 when it has passed; portMAX_DELAY when nothing is due (`pending` false).
+/**
+ * @brief The ticks left until `at`.
+ * @param[in] pending Whether something is due at all
+ * @param[in] at      The tick it is due at
+ * @return 0 when `at` has passed, portMAX_DELAY when nothing is due (`pending` false), else the ticks left.
+ */
 static TickType_t until(bool pending, TickType_t at) {
   const TickType_t left = at - xTaskGetTickCount();
   return !pending ? portMAX_DELAY : (int32_t)left > 0 ? left : 0;
@@ -556,7 +645,7 @@ void sys_ble_task(void* arg) {
     g_ble.apply_pending = g_ble.apply_pending && !due;
     err_h err = due ? sync() : NULL;
     // A central that connected and wrote nothing: no client of the board (the PC's Bluetooth reconnecting on its own
-    // for an app that is gone). Dropped, so the board advertises and the app finds it (SYS_BLE.MD "Connection").
+    // for an app that is gone). Dropped, so the board advertises and the app finds it (sys_ble.md, Flow).
     const bool drop = g_ble.mute && until(true, g_ble.mute_until) == 0;
     g_ble.mute = g_ble.mute && !drop;
     unlock();
@@ -588,7 +677,7 @@ void sys_ble_task(void* arg) {
  * RX and the connection (the host task)
  * ------------------------------------------------------------------------- */
 
-// One packet of a framed characteristic: the frame's length once it was the last, else 0 (SYS_BLE.MD "Framing").
+// One packet of a framed characteristic: the frame's length once it was the last, else 0 (sys_ble.md).
 uint32_t sys_ble_frag_rx(ble_frag_t* rx, uint16_t uuid, const uint8_t* data, uint32_t len) {
   const uint8_t hdr = data[0];
   if (hdr & SYS_BLE_FRAG_FIRST) {
@@ -688,9 +777,13 @@ void sys_ble_on_subscribe(uint16_t val_handle, bool subscribed) {
  * Init
  * ------------------------------------------------------------------------- */
 
-// Boot: each staged service goes to NimBLE as its own definition (what a later sync does for one), before the host
-// runs. The characteristics were made by the providers; a service locked at the first start is never rebuilt, which
-// would drop the client's subscriptions under its session.
+/**
+ * @brief Boot: adds one staged service to NimBLE as its own definition (what a later sync does for one), before the host
+ * runs. The characteristics were made by the providers; a service locked at the first start is never rebuilt, which
+ * would drop the client's subscriptions under its session.
+ * @param[in,out] s The service; its definition is kept in s->def
+ * @return NULL, or the error of the compile or of NimBLE.
+ */
 static err_h add_boot_svc(ble_svc_t* s) {
   struct ble_gatt_svc_def* defs = calloc(2, sizeof(*defs));
   SYS_BLE_CHECK_MEM(defs != NULL, s->uuid, 2 * sizeof(*defs));

@@ -1,3 +1,8 @@
+/**
+ * @file sys_watch_router.h
+ * @brief The watch router ops (MODULE_ID_WATCH): ADD, REMOVE and LIST wire structs and command table.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -9,7 +14,7 @@
 extern "C" {
 #endif
 
-/* Ops under root key MODULE_ID_WATCH = 0x2A (SYS_WATCH.MD "Remote"), packed, little-endian;
+/* Ops under root key MODULE_ID_WATCH = 0x2A (sys_watch.md "Remote"), packed, little-endian;
  * contract_watch.json names them. The router registers itself (ROUTER_MODULE_REGISTER). */
 
 /** @brief REMOVE args */

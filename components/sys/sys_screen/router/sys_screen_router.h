@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_screen_router.h
  * @brief Remote interface of sys_screen: the ops under the root key MODULE_ID_SCREEN (packed, little-endian). The
  *        router registers itself (ROUTER_MODULE_REGISTER), so no component names it. It only calls the API of
  *        sys_screen.h, with no logic of its own.

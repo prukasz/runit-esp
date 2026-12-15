@@ -1,6 +1,6 @@
 /**
  * @file provider_uart.c
- * @brief The UART provider (PROVIDER_UART.MD): any CONTRACT_UART device as a provider. What the port takes goes onto
+ * @brief The UART provider (provider_uart.md): any CONTRACT_UART device as a provider. What the port takes goes onto
  * the UART (OP_SEND_FRAME), what the UART hears goes out of the port (OP_RX_HOOK).
  */
 
@@ -21,15 +21,21 @@ typedef struct __attribute__((packed)) {
   uint8_t flags;   /**< CMD_SEND_* of each message out of the port (CMD_SEND_NOWAIT: the UART's RX never waits) */
 } provider_uart_cfg_t;
 
+/** @brief The provider: its base, the device it reads and writes, and the flags of what it hears. */
 typedef struct {
   sys_data_provider_t base;
-  uint8_t device;  // SYS_DEVICE_ID_NONE once the UART is removed
-  uint8_t flags;
+  uint8_t device;  /**< SYS_DEVICE_ID_NONE once the UART is removed */
+  uint8_t flags;   /**< CMD_SEND_* of each message out of the port */
 } provider_uart_t;
 
-// The UART's reader, on its RX task under the UART's lock: a message out of the port with the cfg's flags (without
-// CMD_SEND_NOWAIT a taker may wait for room, and the UART's RX with it); NULL once, when the UART is removed: the
-// provider forgets its number, so it never sends to a device made again under it.
+/**
+ * @brief The UART's reader, on its RX task under the UART's lock: a message out of the port with the cfg's flags
+ * (without CMD_SEND_NOWAIT a taker may wait for room, and the UART's RX with it). NULL data, once, when the UART is
+ * removed: the provider forgets its device number, so it never sends to a device made again under it, and it is set down.
+ * @param ctx  The provider (provider_uart_t*)
+ * @param data The message, or NULL when the UART is removed
+ * @param len  Its size
+ */
 static void on_rx(void* ctx, const uint8_t* data, uint32_t len) {
   provider_uart_t* me = ctx;
   if (data == NULL) {
@@ -40,8 +46,15 @@ static void on_rx(void* ctx, const uint8_t* data, uint32_t len) {
   data_matrix_send(&me->base.port, me->flags, data, len);
 }
 
-// The port's input: the packet onto the UART's queue with its flags (NOWAIT: no room, dropped at once; else it waits
-// for room up to CONFIG_PROVIDER_UART_SEND_WAIT_MS). What the UART does not take is lost.
+/**
+ * @brief The port's input: the packet onto the UART's queue with its flags (NOWAIT: no room, dropped at once; else it
+ * waits for room up to CONFIG_PROVIDER_UART_SEND_WAIT_MS). What the UART does not take is lost.
+ * @param self The port
+ * @param from The sender's port ID (not used)
+ * @param flags CMD_SEND_* of the packet
+ * @param data  The packet
+ * @param len   Its size
+ */
 static void uart_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len) {
   (void)from;
@@ -50,6 +63,13 @@ static void uart_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_
                           .wait_ms = CONFIG_PROVIDER_UART_SEND_WAIT_MS, .flags = flags));
 }
 
+/**
+ * @brief Reads the UART's info, sets the provider's device, flags and state (WIRED and UP, and FRAMED for a framed UART),
+ * and hooks the UART's RX to the provider.
+ * @param p      The provider (provider_uart_t*)
+ * @param cfg_in The CREATE cfg (provider_uart_cfg_t)
+ * @return NULL, or the error of the device's INFO or RX_HOOK op
+ */
 static err_h uart_create(sys_data_provider_t* p, const void* cfg_in) {
   const provider_uart_cfg_t* cfg = cfg_in;
   sys_uart_info_t info;
@@ -63,8 +83,12 @@ static err_h uart_create(sys_data_provider_t* p, const void* cfg_in) {
   return SYS_DEVICE_SET(cfg->device, CONTRACT_UART, OP_RX_HOOK, .cb = on_rx, .ctx = p);
 }
 
+/**
+ * @brief Clears the UART's RX hook, so the UART no longer reaches the provider.
+ * @param p The provider (provider_uart_t*)
+ */
 static void uart_remove(sys_data_provider_t* p) {
-  // A UART removed before: its hook is gone with it.
+  // The UART may be gone already: its hook is then gone with it, and the error of the clear is dropped.
   err_free(SYS_DEVICE_SET(((provider_uart_t*)p)->device, CONTRACT_UART, OP_RX_HOOK, .cb = NULL, .ctx = p));
 }
 
@@ -75,10 +99,16 @@ static void uart_remove(sys_data_provider_t* p) {
 #define AUTO_BASE 0x40u  // the provider of UART device `d` is AUTO_BASE + d: below 0x80, so a session can attach it
 #define AUTO_MAX  0x40u  // devices 0..AUTO_MAX - 1 have one
 
-static uint8_t s_auto_gen[AUTO_MAX];  // the generation of the device a provider was made for, 0: none
+/** @brief The generation of the device each auto provider was made for; 0: none. */
+static uint8_t s_auto_gen[AUTO_MAX];
 
-// A device made: when it is a UART in framed mode (a way to another board) its provider is made. A UART with a reader
-// already, or a provider already on that ID, is reported and made nothing.
+/**
+ * @brief Makes the provider of a device created as a framed UART (a way to another board), with ID AUTO_BASE + the
+ * device and NOWAIT sends. Other devices, and IDs past AUTO_MAX, are ignored.
+ * @param event The CREATED event (its source is the device)
+ * @param ctx   Not used
+ * @return NULL, or the provider's create error
+ */
 static err_h on_device_created(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t device = (uint8_t)event->key.source;
@@ -100,7 +130,13 @@ static err_h on_device_created(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// A device removed: the provider made for that generation of it goes (a REMOVED may come after the next CREATED).
+/**
+ * @brief Removes the provider made for the removed generation of a device. A REMOVED may arrive after the next CREATED,
+ * so only the provider of that generation goes.
+ * @param event The REMOVED event (its source is the device)
+ * @param ctx   Not used
+ * @return NULL, or the removal error
+ */
 static err_h on_device_removed(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t device = (uint8_t)event->key.source;
@@ -112,6 +148,9 @@ static err_h on_device_removed(const sys_event_t* event, void* ctx) {
   return sys_data_provider_remove_runtime((uint8_t)(AUTO_BASE + device));
 }
 
+/**
+ * @brief Subscribes to the device CREATED and REMOVED events at load time, before app_main.
+ */
 __attribute__((constructor)) static void uart_auto_start(void) {
   uint16_t handle = 0;
   err_boot(sys_event_subscribe((sys_event_key_t){.tag = SYS_DEVICE_EV_CREATED, .source = SYS_EVENT_ANY_SOURCE,

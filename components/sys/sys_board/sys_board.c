@@ -1,3 +1,8 @@
+/**
+ * @file sys_board.c
+ * @brief Board profile storage and boot replay (sys_board.h): opens the board JSON file and queues boot records.
+ */
+
 #include "sys_board.h"
 
 #include <string.h>
@@ -9,8 +14,10 @@
 #include "sys_board_internal.h"
 #include "sys_board_router.h"
 
+/** @brief NVS namespace holding the board profile JSON. */
 #define JSON_NAMESPACE "board"
 
+/** @brief Handle to the board's stored JSON descriptor. */
 static nvs_store_json_t s_json;
 
 err_h sys_board_init(void) {
@@ -21,6 +28,11 @@ nvs_store_json_t* sys_board_json(void) {
   return &s_json;
 }
 
+/**
+ * @brief Queues a RUN_ALL of stored record `id` on the router if it exists in NVS.
+ * @param[in] id Action record ID to replay.
+ * @return NULL if queued or not yet stored, or the info/inject error.
+ */
 static err_h boot_record(uint32_t id) {
   sys_actions_info_t info;
   err_h err = sys_actions_info(id, &info);

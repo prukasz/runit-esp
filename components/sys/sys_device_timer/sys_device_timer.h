@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_timer.h
+ * @brief Device-owned periodic timers (sys_device_timer.md): wraps board_timer_t as a tracked device resource whose
+ * expiry invokes sys_device_step().
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -25,7 +31,7 @@ extern "C" {
 /** @brief A device's timer, in the driver's struct (zeroed: not set up). */
 typedef struct {
   sys_device_res_t res;  /**< The timer as a resource of its owner: the registry's */
-  board_timer_t timer;
+  board_timer_t timer;   /**< Underlying board timer */
 } sys_device_timer_t;
 
 /**
@@ -39,13 +45,20 @@ typedef struct {
  */
 MUST_USE err_h sys_device_timer_init(uint8_t owner, sys_device_timer_t* t, uint16_t op);
 
-/** @brief board_timer_start: the op every `period_ms`; a running timer with the same period keeps its phase. */
+/**
+ * @brief Starts (or updates the period of) the device timer; a running timer with the same period keeps its phase.
+ * @param[in,out] t         Device timer.
+ * @param[in]     period_ms Step period in ms.
+ */
 static inline void sys_device_timer_start(sys_device_timer_t* t, uint32_t period_ms) {
   board_timer_start(&t->timer, period_ms);
 }
 
-/** @brief board_timer_stop: no new step starts. One already on its way may still run once after the caller's op (it
- * is skipped while that op holds the lock): its handler finds the state the op left. */
+/**
+ * @brief Stops the device timer: no new step starts. One already on its way may still run once after the caller's op
+ * (it is skipped while that op holds the lock): its handler finds the state the op left.
+ * @param[in,out] t Device timer.
+ */
 static inline void sys_device_timer_stop(sys_device_timer_t* t) {
   board_timer_stop(&t->timer);
 }

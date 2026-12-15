@@ -1,6 +1,6 @@
 /**
  * @file sys_data_provider.c
- * @brief The provider registry (SYS_DATA_PROVIDER.MD): the driver types, the providers' slots, their lifecycle (CREATE,
+ * @brief The provider registry (sys_data_provider.md): the driver types, the providers' slots, their lifecycle (CREATE,
  * REMOVE, the port in the data matrix, their events) and one call into a driver at a time. The events are deferred:
  * they are published under the registry's locks or a driver's. The wire format is the router's
  * (router/sys_data_provider_router.c, over sys_data_provider_internal.h).
@@ -20,32 +20,44 @@
 
 ERR_MODULE_DEFINE(MODULE_ID_PROVIDER, ERR_SYS_DATA_PROVIDER_MAP)
 
-// A provider's place. The driver's struct lives in it and is never freed: a send in flight in the data matrix (its
-// targets copied before REMOVE) still finds the port and its `in`, the registry's, which drops it.
+/**
+ * @brief A provider's slot. The driver's struct lives in it and is never freed: a send in flight in the data matrix
+ * (its targets copied before REMOVE) still finds the port and its `in`, the registry's, which drops it.
+ */
 typedef struct {
   union {
-    sys_data_provider_t p;  // The driver's struct, its base first
-    _Alignas(max_align_t) uint8_t mem[CONFIG_SYS_DATA_PROVIDER_SIZE];
+    sys_data_provider_t p;  /**< The driver's struct, its base first */
+    _Alignas(max_align_t) uint8_t mem[CONFIG_SYS_DATA_PROVIDER_SIZE];  /**< Raw backing storage for driver state */
   };
-  const sys_data_provider_type_t* type;  // NULL: a free slot
-  SemaphoreHandle_t line;                // One call into the driver at a time: its `in`, its own ops; REMOVE ends them
-  StaticSemaphore_t line_buf;
+  const sys_data_provider_type_t* type;  /**< NULL: a free slot */
+  SemaphoreHandle_t line;                /**< One call into the driver at a time: its `in`, its own ops; REMOVE ends them */
+  StaticSemaphore_t line_buf;            /**< Static storage for the `line` mutex */
 } prov_slot_t;
 
+/** @brief Registered provider driver types. */
 static const sys_data_provider_type_t* s_types[CONFIG_SYS_DATA_PROVIDER_TYPES];
+/** @brief Number of registered driver types in s_types. */
 static uint32_t s_type_count;
 
-U_MUTEX_DEFINE(s_ctrl);                                     // CREATE, REMOVE and the own ops, one at a time
-static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;  // A slot's type for list and state, read without s_ctrl
+/** @brief Serialises CREATE, REMOVE and own ops across callers. */
+U_MUTEX_DEFINE(s_ctrl);
+/** @brief Spinlock guarding slot `type` pointers for lock-free list and state reads. */
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+/** @brief Fixed pool of provider slots. */
 static prov_slot_t s_slots[CONFIG_SYS_DATA_PROVIDER_MAX];
 
+/** @brief Constructor: initialises each slot's per-line mutex before app_main. */
 __attribute__((constructor)) static void slots_init(void) {
   for (uint32_t i = 0; i < CONFIG_SYS_DATA_PROVIDER_MAX; i++) {
     s_slots[i].line = xSemaphoreCreateMutexStatic(&s_slots[i].line_buf);
   }
 }
 
-// The slot of provider `id`, NULL when there is none. Under s_ctrl: a slot's type and id change under it only.
+/**
+ * @brief Finds the slot of provider `id` (caller holds s_ctrl: a slot's type and id change under it only).
+ * @param[in] id Provider ID.
+ * @return Slot pointer, or NULL when there is none.
+ */
 static prov_slot_t* find(uint8_t id) {
   prov_slot_t* s = NULL;
   for (uint32_t i = 0; s == NULL && i < CONFIG_SYS_DATA_PROVIDER_MAX; i++) {
@@ -66,8 +78,15 @@ void sys_data_provider_type_register(const sys_data_provider_type_t* type) {
   }
 }
 
-// The input of every provider's port: the packet to its type's `in` as it is, one call into the driver at a time; a
-// packet for a removed provider is dropped.
+/**
+ * @brief Data-matrix port input for every provider: forwards packets to the driver's `in` one call at a time;
+ * drops packets arriving for an already-removed provider.
+ * @param[in] self  Provider's data-matrix port.
+ * @param[in] from  Source port ID.
+ * @param[in] flags Frame flags.
+ * @param[in] data  Packet bytes.
+ * @param[in] len   Packet length in bytes.
+ */
 static void line_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len) {
   prov_slot_t* s = DATA_MATRIX_OWNER(self, prov_slot_t, p.port);

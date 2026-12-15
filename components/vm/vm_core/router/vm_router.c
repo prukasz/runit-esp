@@ -1,3 +1,7 @@
+/**
+ * @file vm_router.c
+ * @brief The VM's router ops: the handlers of VM_OPERATIONS (vm_router.h), the telemetry sink and the VM's start.
+ */
 #include "vm_router.h"
 #include <string.h>
 #include "vm_errors.h"
@@ -17,15 +21,23 @@
 #include "sys_system.h"
 #include "sys_system_events.h"
 
-/* The ops of VM_CORE.MD "Remote", from the table of vm_router.h. A frame of a fixed size, and the head of one with a
+/* The ops of vm_core.md, from the table of vm_router.h. A frame of a fixed size, and the head of one with a
    tail, are checked by the table (ERR_CMD_BAD_LEN); the records of a tail are read here with the packed records of
-   vm_wire.h through a cursor that bounds-checks every step (vm_cursor.h: everything from the wire is untrusted). The record layouts are shared with the telemetry encoder (vm_sub.c). */
+   vm_wire.h through a cursor that bounds-checks every step (vm_cursor.h: everything from the wire is untrusted). The
+   record layouts are shared with the telemetry encoder (vm_sub.c). */
 
 /* Fail closed: a failing load op discards the whole program (vm_loader_abort), whatever the failure (a truncated
    record, a bad id, no memory, a rejected block). While the VM runs it is refused without touching the program (no
    discard): then ADD_OBJECTS / ADD_ACCESSORS / ADD_BLOCK are refused by the loader and DATA is a runtime write. A frame
    shorter than its head is refused by the table before it reaches the loader: the slot it would fill stays empty, so
    the first start discards the program (ERR_VM_LOAD_INCOMPLETE). */
+
+/**
+ * @brief Returns the result of a load op, discarding the program when the load failed while the VM is stopped.
+ * @param err Result of the load op (ownership passes on).
+ * @param op  The op, VM_OP_* (recorded in the error).
+ * @return @p err unchanged while the VM runs or when there is no error, else vm_loader_abort's chain.
+ */
 static inline MUST_USE err_h load_result(err_h err, uint8_t op) {
   if (likely(!err) || vm_exec_mode() != VM_RUN_STOPPED) return err;
   return vm_loader_abort(err, op);
@@ -40,6 +52,13 @@ ROUTER_WRITE(VM, OP_OPEN) {
   return vm_loader_open(args->obj_cnt, args->acc_cnt, args->blk_cnt, args->total_size);
 }
 
+/**
+ * @brief Handles the records of ADD_OBJECTS: each an object head, then its name.
+ * @param n    Record count from the batch head.
+ * @param tail Records after the batch head.
+ * @param len  Length of @p tail in bytes.
+ * @return NULL on success, or the error of a truncated record or of the loader.
+ */
 static err_h add_objects(uint8_t n, const uint8_t* tail, size_t len) {
   vm_cursor_t c = {.data = tail, .len = len};
   for (uint8_t i = 0; i < n; i++) {
@@ -58,6 +77,13 @@ ROUTER_WRITE_TAIL(VM, OP_ADD_OBJECTS) {
   return load_result(add_objects(args->n, tail, tail_len), VM_OP_ADD_OBJECTS);
 }
 
+/**
+ * @brief Handles the records of DATA: while the VM runs each becomes a runtime override, else a load write.
+ * @param n    Record count from the batch head.
+ * @param tail Records after the batch head.
+ * @param len  Length of @p tail in bytes.
+ * @return NULL on success, or the error of a truncated record, of the override or of the loader.
+ */
 static err_h set_data(uint8_t n, const uint8_t* tail, size_t len) {
   vm_cursor_t c = {.data = tail, .len = len};
   for (uint8_t i = 0; i < n; i++) {
@@ -79,6 +105,13 @@ ROUTER_WRITE_TAIL(VM, OP_DATA) {
   return load_result(set_data(args->n, tail, tail_len), VM_OP_DATA);
 }
 
+/**
+ * @brief Handles the records of ADD_ACCESSORS: each an accessor head, then its index steps.
+ * @param n    Record count from the batch head.
+ * @param tail Records after the batch head.
+ * @param len  Length of @p tail in bytes.
+ * @return NULL on success, or the error of a truncated record or of the loader.
+ */
 static err_h add_accessors(uint8_t n, const uint8_t* tail, size_t len) {
   vm_cursor_t c = {.data = tail, .len = len};
   for (uint8_t i = 0; i < n; i++) {
@@ -96,6 +129,13 @@ ROUTER_WRITE_TAIL(VM, OP_ADD_ACCESSORS) {
   return load_result(add_accessors(args->n, tail, tail_len), VM_OP_ADD_ACCESSORS);
 }
 
+/**
+ * @brief Handles an ADD_BLOCK record: the fixed part, then the pin and enable IDs and the custom data.
+ * @param rec  The fixed part of the record.
+ * @param tail Bytes after the fixed part.
+ * @param len  Length of @p tail in bytes.
+ * @return NULL on success, or the error of a bad shape, a truncated record or the loader.
+ */
 static err_h add_block(const vm_wire_block_t* rec, const uint8_t* tail, size_t len) {
   vm_block_cfg_t cfg = {
       .block_idx = rec->block_idx,
@@ -200,10 +240,17 @@ ROUTER_READ(VM, OP_STATUS) {
                                  : (run.mode == VM_RUN_BLOCK && !run.scan_active) ? 0 : UINT16_MAX);
 }
 
-/* The board enters the safe state (inline, on the task that enters it, before the devices are suspended): the program
-   stops at the next block boundary and the VM task then saves the retained values. Only asked for, never waited for:
-   the pass may be inside a device op that waits for this very task. A device fault also latches (the program stays
-   loaded, EXEC ACK_FAULT clears the latch). */
+/**
+ * @brief Listener of the board's SAFE event: asks the VM to save its retained values and to stop.
+ *
+ * Runs inline, on the task that enters the safe state, before the devices are suspended: the program stops at the next
+ * block boundary and the VM task then saves the retained values. Only asked for, never waited for: the pass may be
+ * inside a device op that waits for this very task. A device fault also latches (the program stays loaded, EXEC
+ * ACK_FAULT clears the latch).
+ * @param event The SAFE event.
+ * @param ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_safe(const sys_event_t* event, void* ctx) {
   (void)ctx;
   vm_exec_request_retain_save();  // before the stop: the VM task sees it once the pass let go
@@ -216,8 +263,12 @@ static err_h on_safe(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// Before app_main: the palette, the event subscriptions (the program's events, the board's SAFE), telemetry and the
-// supervisor task (stopped until a program starts it). The retained values read the store: vm_retain_init, at boot.
+/**
+ * @brief Starts the VM before app_main (constructor): the palette, the event subscriptions (the program's events, the
+ * board's SAFE), telemetry and the supervisor task (stopped until a program starts it).
+ *
+ * The retained values read the store later: vm_retain_init, at boot.
+ */
 __attribute__((constructor)) static void vm_start(void) {
   uint16_t handle;
   vm_block_types_init();

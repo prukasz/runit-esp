@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_hbridge.c
+ * @brief The HBRIDGE device block (VM_BLK_HBRIDGE): the channels of a motor driver, through the HBRIDGE contract.
+ */
 #include "vm_block_device.h"
 
 /*
@@ -7,9 +11,9 @@
  *  (->DRIVE) |             |
  *            ---------------
  *
- *  VM_BLK_HBRIDGE -- the HBRIDGE contract (SYS_HBRIDGE_CONTRACT.MD): the channels of a motor driver. The operation is in the
- *  state (`op`, HBRIDGE_OP_*); its argument fields are the inputs, the first is the channel. The engine, the kinds
- *  of operation, the idle operation and ENO are in vm_block_device.h.
+ *  VM_BLK_HBRIDGE -- the HBRIDGE contract (sys_hbridge_contract.md): the channels of a motor driver. The operation is
+ *  in the state (`op`, CONTRACT_HBRIDGE_OP_*); its argument fields are the inputs, the first is the channel. The
+ *  engine, the kinds of operation, the idle operation and ENO are in vm_block_device.h.
  *
  *  Operation (op)        Inputs                          Result   Kind
  *  SET_DRIVE             channel, drive in PERCENT       -        CHANGE
@@ -30,6 +34,7 @@ _Static_assert(sizeof(CONTRACT_HBRIDGE_value_OP_DRIVE_t) == 3 && sizeof(CONTRACT
                    sizeof(CONTRACT_HBRIDGE_value_OP_COAST_t) == 1 && sizeof(CONTRACT_HBRIDGE_key_OP_CURRENT_t) == 1,
                "an HBRIDGE op's argument struct changed: update the table of the HBRIDGE block");
 
+/** @brief The HBRIDGE operations the block runs: SET_DRIVE (CHANGE), BRAKE and COAST (EDGE), GET_CURRENT (READ). */
 static const vm_dev_op_t k_ops[] = {
     {.op = CONTRACT_HBRIDGE_OP_DRIVE,
      .act = VM_DEV_ACT_CHANGE,

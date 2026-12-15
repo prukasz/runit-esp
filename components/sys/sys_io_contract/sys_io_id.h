@@ -1,3 +1,7 @@
+/**
+ * @file sys_io_id.h
+ * @brief The IO contract's module ID (MODULE_ID_IO), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

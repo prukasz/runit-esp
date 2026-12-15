@@ -1,13 +1,3 @@
-#pragma once
-
-#include <string.h>  // memcpy in CMD_HANDLER
-
-#include "cmd.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
  * @file cmd_table.h
  * @brief A table of ops, the one format for every set of commands: a device contract (sys_device) and a module's router
@@ -22,11 +12,23 @@ extern "C" {
  *        CMD_TABLE_DECLARE(PWRM)  // PWRM_OP_PSU = 0x03, PWRM_value_OP_PSU_t = sys_power_psu_t, ...
  */
 
+#pragma once
+
+#include <string.h>  // memcpy in CMD_HANDLER
+
+#include "cmd.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** @brief A key or value of nothing (an op without args, a read without a key). */
 typedef struct __attribute__((packed)) {
 } cmd_none_t;
 
+/** @brief Expands a row of P_OPERATIONS to its enum member, `P_name = n,`. */
 #define CMD__TABLE_CODE(P, name, n, key_t, value_t, flags) P##_##name = (n),
+/** @brief Expands a row of P_OPERATIONS to the key and value typedefs of its op. */
 #define CMD__TABLE_TYPES(P, name, n, key_t, value_t, flags) \
   typedef key_t P##_key_##name##_t;                         \
   typedef value_t P##_value_##name##_t;
@@ -49,9 +51,9 @@ typedef struct __attribute__((packed)) {
 
 /**
  * @brief Writes a cmd_f whose payload is exactly one args_t (cmd_none_t: nothing), the handler of every fixed frame: a
- * module's op (ROUTER_READ / ROUTER_WRITE) and a device's (OP_DECLARE_READ / OP_DECLARE_WRITE). `in` is the payload only. The body that
- * follows sees `c` (the handler's ctx as ctx_t*; void for none), `args` (a copy, aligned) and `out`, and need not use
- * any of them. ERR_CMD_BAD_LEN{got, need} for a payload of another size.
+ * module's op (ROUTER_READ / ROUTER_WRITE) and a device's (OP_DECLARE_READ / OP_DECLARE_WRITE). `in` is the payload
+ * only. The body that follows sees `c` (the handler's ctx as ctx_t*; void for none), `args` (a copy, aligned) and `out`,
+ * and need not use any of them. ERR_CMD_BAD_LEN{got, need} for a payload of another size.
  * @usage CMD_HANDLER(get_level, pca_t, io_pin_args_t) { return reply_level(c, args->pin, out); }
  */
 #define CMD_HANDLER(fn, ctx_t, args_t)                                                                            \

@@ -1,3 +1,8 @@
+/**
+ * @file data_matrix_id.h
+ * @brief The module number of the data matrix (module_id.h).
+ */
+
 #pragma once
 
 #include "module_id.h"

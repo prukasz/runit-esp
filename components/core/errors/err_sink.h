@@ -1,11 +1,11 @@
-#pragma once
-
 /**
  * @file err_sink.h
  * @brief Where reported chains go besides the log (err_sink.c): the sink the app sets at boot, and the report that
  * carries more than err_report - a command's chain. A chain about another board is reported like any other: it holds
  * the board (ERR_REMOTE{board}, or the tag's own field).
  */
+
+#pragma once
 
 #include <stdint.h>
 #include "cmd_types.h"

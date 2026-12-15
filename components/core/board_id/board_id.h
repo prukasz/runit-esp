@@ -1,13 +1,13 @@
-#pragma once
-
 /**
  * @file board_id.h
- * @brief The board's identity (BOARD_ID.MD): its id (its place in the project, the header's src: CMD_SRC_*) and its name,
+ * @brief The board's identity (board_id.md): its id (its place in the project, the header's src: CMD_SRC_*) and its name,
  * kept together in the store, taken together by board_id_apply once saved; its boot id (random per boot); its firmware's
- * build. What is this chip's (the random number, the firmware's description) is esp/.
+ * build. What depends on the chip (the random number, the firmware's description) is in esp/.
  * @usage ERR_TRY(board_id_init());
  *        hdr.src = board_id();
  */
+
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,8 +23,8 @@ extern "C" {
 
 /**
  * @brief Reads the board's id and name from the store (CONFIG_BOARD_ID_DEFAULT and CONFIG_BOARD_NAME_DEFAULT when none is
- * kept) and draws the boot id. Boot,
- * after nvs_store_init of the default partition, before anything reads them.
+ * kept) and draws the boot id. Called at boot, after nvs_store_init of the default partition and before anything reads
+ * them.
  * @return NULL; the store's error (the id is the default then)
  */
 MUST_USE err_h board_id_init(void);
@@ -51,7 +51,7 @@ MUST_USE err_h board_id_save(uint8_t id, const char* name);
 bool board_id_pending(void);
 
 /**
- * @brief Takes the saved id and name: board_id() and board_name() are them from here. The sessions call it (SYS_SESSION.MD
+ * @brief Takes the saved id and name: board_id() and board_name() are them from here. The sessions call it (sys_session.md
  * "A new id"), so who has the id hears it changed.
  */
 void board_id_apply(void);

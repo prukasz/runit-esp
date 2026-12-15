@@ -1,3 +1,8 @@
+/**
+ * @file sys_system_id.h
+ * @brief The module ID of system control (MODULE_ID_SYS), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

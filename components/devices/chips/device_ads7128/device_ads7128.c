@@ -1,11 +1,13 @@
-/*
- * ADS7128: eight-channel 12-bit ADC over I2C with a window comparator per channel and an ALERT pin. The whole device is
- * this file: nothing includes it, the rest of the firmware reaches it by its ID and the IO contract's ops (a channel is
- * a pin): VOLTAGE reads it, INTR arms its window (SYS_IO_INTR_ADC_WINDOW_OUTSIDE / _INSIDE), whose crossings are
- * IO_EV_ADC_OUTSIDE / IO_EV_ADC_INSIDE, or makes it a digital input with a Schmitt trigger (SYS_IO_INTR_MODE_RISING_EDGE /
- * _FALLING_EDGE / _BOTH_EDGES): high from threshold_up_mV up, low again under threshold_up_mV - hysteresis_mV, each
- * change IO_EV_RISING / IO_EV_FALLING with the level. Readings and thresholds scale the 12-bit code over
- * `full_scale_mV`.
+/**
+ * @file device_ads7128.c
+ * @brief ADS7128 eight-channel 12-bit I2C ADC driver with per-channel window comparator and ALERT pin.
+ *
+ * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID and the IO
+ * contract's ops (a channel is a pin): VOLTAGE reads it, INTR arms its window (SYS_IO_INTR_ADC_WINDOW_OUTSIDE / _INSIDE),
+ * whose crossings are IO_EV_ADC_OUTSIDE / IO_EV_ADC_INSIDE, or makes it a digital input with a Schmitt trigger
+ * (SYS_IO_INTR_MODE_RISING_EDGE / _FALLING_EDGE / _BOTH_EDGES): high from threshold_up_mV up, low again under
+ * threshold_up_mV - hysteresis_mV, each change IO_EV_RISING / IO_EV_FALLING with the level. Readings and thresholds
+ * scale the 12-bit code over `full_scale_mV`.
  *
  * With no window armed the chip converts on request (manual mode). With one armed its sequencer runs on its own and a
  * reading is the channel's latest result. A comparator's flag is latched and set again on every sample past the
@@ -78,8 +80,10 @@ typedef struct __attribute__((packed)) {
 #define OPMODE_LOW_POWER 0x10u
 #define SEQ_START_AUTO   0x11u
 
-/* A channel's comparator in the chip's terms: 12-bit codes, the 4-bit fields. In-band (EVENT_RGN 1) the chip flags
- * HIGH_TH < code < LOW_TH, so an inside window swaps its bounds (seen on the board; the datasheet misprints it). */
+/**
+ * @brief A channel's comparator in the chip's terms: 12-bit codes, the 4-bit fields. In-band (EVENT_RGN 1) the chip
+ * flags HIGH_TH < code < LOW_TH, so an inside window swaps its bounds (seen on the board; the datasheet misprints it).
+ */
 typedef struct {
   uint16_t high_th;  // MAX_CODE: no high side
   uint16_t low_th;   // 0: no low side
@@ -89,8 +93,10 @@ typedef struct {
   bool in_band;
 } window_t;
 
+/** @brief A window with no limit on either side: the high side is MAX_CODE, the low side 0. */
 static const window_t k_off = {.high_th = MAX_CODE};
 
+/** @brief Driver context of one ADC: pins, I2C device, the ALERT claim, and the windows armed per channel. */
 typedef struct {
   uint8_t id;
   sys_io_pins_t pins;
@@ -108,10 +114,22 @@ typedef struct {
 
 /* ---- Scaling ---- */
 
+/**
+ * @brief Converts a 12-bit code to mV over full_scale_mV, rounded.
+ * @param c    Driver context (full_scale_mV)
+ * @param code 12-bit code
+ * @return Voltage in mV
+ */
 static int32_t code_to_mV(const ads_t* c, uint16_t code) {
   return (int32_t)(((uint64_t)code * c->full_scale_mV + MAX_CODE / 2) / MAX_CODE);
 }
 
+/**
+ * @brief Converts mV to a 12-bit code over full_scale_mV, rounded and clamped to MAX_CODE.
+ * @param c  Driver context (full_scale_mV)
+ * @param mV Voltage in mV
+ * @return 12-bit code
+ */
 static uint16_t mV_to_code(const ads_t* c, uint32_t mV) {
   const uint64_t code = ((uint64_t)mV * MAX_CODE + c->full_scale_mV / 2) / c->full_scale_mV;
   return code > MAX_CODE ? MAX_CODE : (uint16_t)code;

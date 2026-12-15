@@ -1,9 +1,11 @@
-/*
- * ESP GPIO: the chip's own pins as one device, type 0x0040, on the IO contract: digital inputs and outputs, PWM
- * (LEDC, esp_gpio_pwm.c), ADC (ADC1 and its task, esp_gpio_adc.c), edge and threshold events. Portable across ESP32
- * and ESP32-S3 via ESP-IDF SOC_* capabilities and calibration scheme guards. A pin's index is its GPIO. One device per
- * board: a second CREATE is refused. Nothing includes it: the rest of the firmware reaches it by its ID and the IO
- * contract's ops; esp_gpio.h is private to this folder.
+/**
+ * @file device_esp_gpio.c
+ * @brief The chip's own pins as one device, type 0x0040, on the IO contract: digital inputs and outputs, PWM
+ * (LEDC, esp_gpio_pwm.c), ADC (ADC1 and its task, esp_gpio_adc.c), edge and threshold events.
+ *
+ * Portable across ESP32 and ESP32-S3 via ESP-IDF SOC_* capabilities and calibration scheme guards. A pin's index is its
+ * GPIO. One device per board: a second CREATE is refused. Nothing includes it: the rest of the firmware reaches it by its
+ * ID and the IO contract's ops; esp_gpio.h is private to this folder.
  */
 #include <string.h>
 
@@ -32,8 +34,10 @@ SYS_DEVICE_TYPE_DECLARE(ESP_GPIO, 0x0040)
 /** @brief CREATE's struct (wire format): none, the device takes no configuration. */
 typedef cmd_none_t esp_gpio_cfg_t;
 
+/** @brief The debounce window of a switch's edges, in microseconds (Kconfig, in ms). */
 #define DEBOUNCE_US ((uint64_t)CONFIG_ESP_GPIO_DEBOUNCE_MS * 1000u)
 
+/** @brief The device instance: its ID, its pins and its registry resource (the SYS_DEVICE_CTX). */
 typedef struct {
   uint8_t id;
   sys_io_pins_t pins;    // which pins exist, which are locked and by whom
@@ -42,7 +46,10 @@ typedef struct {
 
 #define SYS_DEVICE_CTX gpio_t
 
-/* The pins' real state: shared with the ISR and the ADC task, so it is not in the device's struct. */
+/**
+ * @brief The pins' real state, shared with the ISR and the ADC task, so it is not in the device's struct. Under
+ * gpio_mutex (the lock of the pins).
+ */
 static struct {
   esp_gpio_pin_t pin[GPIO_NUM_MAX];
   uint64_t configured;  // bit per pin: its slot is live
@@ -50,7 +57,7 @@ static struct {
   uint8_t device_id;    // its ID: the source of the pin events
 } s_gpio = {.device_id = SYS_DEVICE_ID_NONE};
 
-/* Guards s_gpio against the ADC task. The device's ops are serialized by the registry already. */
+/** @brief Guards s_gpio against the ADC task. The device's ops are serialized by the registry already. */
 U_MUTEX_DEFINE(gpio_mutex);
 
 esp_gpio_pin_t* esp_gpio_pin(uint8_t pin) {
@@ -73,8 +80,10 @@ uint8_t esp_gpio_device_id(void) {
   return s_gpio.device_id;
 }
 
-/* Mode -> the fields of ESP-IDF's gpio_config_t. GPIO_MODE_DISABLE (0) marks a mode the table doesn't do, so a mode is
- * checked by one lookup. */
+/**
+ * @brief Maps a pin mode to the fields of ESP-IDF's gpio_config_t. A GPIO_MODE_DISABLE (0) entry marks a mode the table
+ * does not handle (PWM and ADC), so a mode is checked by one lookup.
+ */
 static const struct {
   gpio_mode_t mode;
   gpio_pullup_t pull_up;
@@ -88,40 +97,74 @@ static const struct {
     [SYS_IO_MODE_OUTPUT_OPEN_DRAIN_PULLUP] = {GPIO_MODE_INPUT_OUTPUT_OD, GPIO_PULLUP_ENABLE,  GPIO_PULLDOWN_DISABLE},
 };
 
-/* Interrupt mode -> ESP-IDF's interrupt type of a digital pin. GPIO_INTR_DISABLE (0) marks a mode a digital pin can't
- * do (the ADC window modes). */
+/**
+ * @brief Maps an interrupt mode to ESP-IDF's interrupt type of a digital pin. A GPIO_INTR_DISABLE (0) entry marks a mode
+ * a digital pin cannot do (the ADC window modes).
+ */
 static const gpio_int_type_t k_gpio_intr_map[] = {
     [SYS_IO_INTR_MODE_RISING_EDGE]  = GPIO_INTR_POSEDGE,
     [SYS_IO_INTR_MODE_FALLING_EDGE] = GPIO_INTR_NEGEDGE,
     [SYS_IO_INTR_MODE_BOTH_EDGES]   = GPIO_INTR_ANYEDGE,
 };
 
-// Inputs and outputs driven by the GPIO matrix: the pins whose edges the ISR sees.
+/**
+ * @brief Whether a mode is digital: an input or an output driven through the GPIO matrix, whose edges the ISR sees.
+ * @param mode The pin mode.
+ * @return true for a digital mode.
+ */
 static bool is_digital(sys_io_mode_e mode) {
   return mode <= SYS_IO_MODE_OUTPUT_OPEN_DRAIN_PULLUP;
 }
 
+/**
+ * @brief Whether a mode is a digital output (push-pull or open-drain).
+ * @param mode The pin mode.
+ * @return true for a digital output mode.
+ */
 static bool is_digital_output(sys_io_mode_e mode) {
   return mode == SYS_IO_MODE_OUTPUT_PUSH_PULL || mode == SYS_IO_MODE_OUTPUT_OPEN_DRAIN ||
          mode == SYS_IO_MODE_OUTPUT_OPEN_DRAIN_PULLUP;
 }
 
+/**
+ * @brief Whether a mode is PWM.
+ * @param mode The pin mode.
+ * @return true for SYS_IO_MODE_PWM.
+ */
 static bool is_pwm(sys_io_mode_e mode) {
   return mode == SYS_IO_MODE_PWM;
 }
 
+/**
+ * @brief Whether a mode is ADC.
+ * @param mode The pin mode.
+ * @return true for SYS_IO_MODE_ADC.
+ */
 static bool is_adc(sys_io_mode_e mode) {
   return mode == SYS_IO_MODE_ADC;
 }
 
-// The pin's state (the lock of the pins held), or ERR_IO_PIN_UNCONFIGURED.
+/**
+ * @brief Gets the state of a configured pin. Needs the lock of the pins held.
+ * @param c The device.
+ * @param pin The GPIO number.
+ * @param[out] p The pin's state.
+ * @return NULL, or ERR_IO_PIN_UNCONFIGURED.
+ */
 static err_h pin_configured(const gpio_t* c, uint8_t pin, esp_gpio_pin_t** p) {
   *p = esp_gpio_pin(pin);
   ERR_CHECK(*p != NULL, ERR_IO_PIN_UNCONFIGURED, .id = c->id, .pin = pin);
   return NULL;
 }
 
-// Like pin_configured, and the pin's mode must be one `mode_ok` takes, else ERR_IO_WRONG_MODE (the lock held).
+/**
+ * @brief Gets the state of a configured pin whose mode passes `mode_ok`. Needs the lock of the pins held.
+ * @param c The device.
+ * @param pin The GPIO number.
+ * @param mode_ok The mode check, e.g. is_pwm.
+ * @param[out] p The pin's state.
+ * @return NULL, ERR_IO_PIN_UNCONFIGURED, or ERR_IO_WRONG_MODE.
+ */
 static err_h pin_in_mode(const gpio_t* c, uint8_t pin, bool (*mode_ok)(sys_io_mode_e), esp_gpio_pin_t** p) {
   ERR_TRY(pin_configured(c, pin, p));
   ERR_CHECK(mode_ok((*p)->pin_mode), ERR_IO_WRONG_MODE, .id = c->id, .pin = pin, .mode = (*p)->pin_mode);
@@ -130,7 +173,13 @@ static err_h pin_in_mode(const gpio_t* c, uint8_t pin, bool (*mode_ok)(sys_io_mo
 
 /* ---- A pin's setup and release ---- */
 
-// ADC1 at 12 dB with the chip's calibration scheme (curve fitting on S3, line fitting on ESP32).
+/**
+ * @brief Sets up an ADC1 pin: its channel, and its calibration at 12 dB with the chip's scheme (curve fitting on S3, line
+ * fitting on ESP32).
+ * @param c The device.
+ * @param[in,out] p The pin; its channel and calibration handle are set here.
+ * @return NULL, ERR_IO_FEATURE_UNSUPPORTED when the pin is not on ADC1, or the calibration error.
+ */
 static err_h configure_adc(const gpio_t* c, esp_gpio_pin_t* p) {
   adc_unit_t unit = 0;
   ERR_CHECK(adc_continuous_io_to_channel(p->io_num, &unit, &p->hw.adc.channel) == ESP_OK && unit == ADC_UNIT_1,
@@ -158,6 +207,11 @@ static err_h configure_adc(const gpio_t* c, esp_gpio_pin_t* p) {
 #endif
 }
 
+/**
+ * @brief Deletes an ADC calibration handle made by configure_adc.
+ * @param cali The handle, or NULL (nothing to do).
+ * @return NULL, or the calibration error.
+ */
 static err_h delete_adc_cali(adc_cali_handle_t cali) {
   if (cali == NULL) {
     return NULL;
@@ -171,8 +225,14 @@ static err_h delete_adc_cali(adc_cali_handle_t cali) {
 #endif
 }
 
-/* A channel reserved, the pin held low until the first frequency or duty write binds a timer. Not gpio_config(): it
- * reserves an output pin, and LEDC then warns that the pin is taken. */
+/**
+ * @brief Sets up a PWM pin: its LEDC channel is reserved, and the pin is held low until the first frequency or duty
+ * write binds a timer. It does not use gpio_config(): that reserves the pin as an output, and LEDC then warns that the
+ * pin is taken.
+ * @param c The device.
+ * @param[in,out] p The pin; its channel is set here.
+ * @return NULL, ERR_IO_MODE_UNSUPPORTED when the pin cannot be an output, or the PWM or GPIO error.
+ */
 static err_h configure_pwm(const gpio_t* c, esp_gpio_pin_t* p) {
   const gpio_num_t pin = (gpio_num_t)p->io_num;
   ERR_CHECK((SOC_GPIO_VALID_OUTPUT_GPIO_MASK & (1ULL << pin)) != 0, ERR_IO_MODE_UNSUPPORTED, .id = c->id,
@@ -191,6 +251,12 @@ static err_h configure_pwm(const gpio_t* c, esp_gpio_pin_t* p) {
   return err;
 }
 
+/**
+ * @brief Sets up a digital pin (input or output, with its pulls) through gpio_config().
+ * @param c The device.
+ * @param p The pin, with its mode set.
+ * @return NULL, ERR_IO_MODE_UNSUPPORTED for a mode or pin the chip cannot do, or the GPIO error.
+ */
 static err_h configure_digital(const gpio_t* c, const esp_gpio_pin_t* p) {
   const uint8_t mode = p->pin_mode;
   ERR_CHECK(mode < ARRAY_LEN(k_gpio_mode_map) && k_gpio_mode_map[mode].mode != GPIO_MODE_DISABLE,
@@ -214,9 +280,15 @@ static err_h configure_digital(const gpio_t* c, const esp_gpio_pin_t* p) {
   return ERR_ESP(gpio_config(&cfg));
 }
 
-/* An unconfigured pin put into `mode` (the lock of the pins held); its slot goes live only when that worked. A pin a
- * native peripheral holds (reserved in ESP-IDF since CREATE: flash, PSRAM, a bus started later) is no device's:
- * ERR_DEV_PIN_LOCKED with owner SYS_DEVICE_ID_NONE. */
+/**
+ * @brief Puts an unconfigured pin into `mode`. Needs the lock of the pins held. Its slot goes live only when that worked.
+ * A pin a native peripheral holds (reserved in ESP-IDF since CREATE: flash, PSRAM, a bus started later) is no device's:
+ * ERR_DEV_PIN_LOCKED with owner SYS_DEVICE_ID_NONE.
+ * @param c The device.
+ * @param pin The GPIO number.
+ * @param mode The pin mode (sys_io_mode_e).
+ * @return NULL, or ERR_IO_PIN_IN_USE, ERR_DEV_PIN_LOCKED, or the setup error of the mode.
+ */
 static err_h configure_pin(const gpio_t* c, uint8_t pin, uint8_t mode) {
   const esp_gpio_pin_t* existing = esp_gpio_pin(pin);
   ERR_CHECK(existing == NULL, ERR_IO_PIN_IN_USE, .id = c->id, .pin = pin, .mode = existing->pin_mode);
@@ -231,7 +303,12 @@ static err_h configure_pin(const gpio_t* c, uint8_t pin, uint8_t mode) {
   return NULL;
 }
 
-// The pin back to unconfigured. Every step runs; the first failure is returned.
+/**
+ * @brief Puts a pin back to unconfigured: stops its PWM, removes its interrupt, resets it and frees its ADC calibration.
+ * Every step runs.
+ * @param pin The GPIO number.
+ * @return The first failure of the steps, or NULL.
+ */
 static err_h release_pin(uint8_t pin) {
   esp_gpio_lock();
   esp_gpio_pin_t* p = esp_gpio_pin(pin);
@@ -261,7 +338,12 @@ static err_h release_pin(uint8_t pin) {
   return err;
 }
 
-// Every configured pin released, the locked ones too when `all`. Every pin is tried.
+/**
+ * @brief Releases every configured pin: the unlocked ones, or all of them when `all`. Every pin is tried.
+ * @param c The device.
+ * @param all true to release the locked pins too.
+ * @return The first failure, or NULL.
+ */
 static err_h release_pins(const gpio_t* c, bool all) {
   esp_gpio_lock();
   const uint64_t mask = s_gpio.configured & (all ? ~0ULL : ~c->pins.locked);
@@ -277,10 +359,13 @@ static err_h release_pins(const gpio_t* c, bool all) {
 
 /* ---- IO contract ---- */
 
-/*******************************************************************************
- * CONTRACT_IO : OP_MODE (write)
- * Configures a free/caller-locked pin's mode and updates ADC channels if needed.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_MODE (write): configures a free or caller-locked pin's mode, and updates the ADC channels when
+ * the pin enters ADC mode.
+ * @param c The device.
+ * @param args The pin and its mode.
+ * @return NULL, or the error (the pin is not free, or the configuration failed).
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_MODE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   esp_gpio_lock();
@@ -292,18 +377,27 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_MODE) {
   return err;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_RESET (write)
- * Releases a single pin back to unconfigured state.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_RESET (write): releases a single pin back to unconfigured.
+ * @param c The device.
+ * @param args The pin.
+ * @return NULL, or the error of the pin check or the release.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_RESET) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   return release_pin(args->pin);
 }
 
+/** @brief The `level` argument of drive() that inverts the pin's current level. */
 #define LEVEL_TOGGLE (-1)
 
-// A push-pull / open-drain pin driven to `level` (0, 1 or LEVEL_TOGGLE). The caller has checked who may write it.
+/**
+ * @brief Drives a push-pull or open-drain pin to a level. The caller has checked who may write it.
+ * @param c The device.
+ * @param pin The GPIO number.
+ * @param level 0, 1, or LEVEL_TOGGLE.
+ * @return NULL, or the pin's state error or the GPIO error.
+ */
 static err_h drive(const gpio_t* c, uint8_t pin, int level) {
   esp_gpio_pin_t* p;
   esp_gpio_lock();
@@ -316,20 +410,24 @@ static err_h drive(const gpio_t* c, uint8_t pin, int level) {
   return err;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_LEVEL (write)
- * Drives a digital output pin high or low.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_LEVEL (write): drives a digital output pin high or low.
+ * @param c The device.
+ * @param args The pin and its level (0 or 1).
+ * @return NULL, or ERR_BAD_ARG, the pin check error, or the drive error.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_LEVEL) {
   ERR_CHECK(args->level <= 1, ERR_BAD_ARG);
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   return drive(c, args->pin, args->level);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_LEVEL (read)
- * Samples any configured digital pin (allowed on locked pins too).
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_LEVEL (read): samples any configured digital pin, locked pins included.
+ * @param c The device.
+ * @param args The pin.
+ * @return CMD_REPLY with the level, or the pin check error, or ERR_IO_PIN_UNCONFIGURED, or ERR_IO_WRONG_MODE.
+ */
 OP_DECLARE_READ(CONTRACT_IO, OP_LEVEL) {
   ERR_TRY(sys_io_pins_check(&c->pins, c->id, args->pin));
   esp_gpio_pin_t* p;
@@ -341,27 +439,40 @@ OP_DECLARE_READ(CONTRACT_IO, OP_LEVEL) {
   return CMD_REPLY(CONTRACT_IO, OP_LEVEL, .pin = args->pin, .level = level);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_TOGGLE (write)
- * Inverts a digital output pin's current logic level.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_TOGGLE (write): inverts a digital output pin's current logic level.
+ * @param c The device.
+ * @param args The pin.
+ * @return NULL, or the pin check error or the drive error.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_TOGGLE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   return drive(c, args->pin, LEVEL_TOGGLE);
 }
 
+/**
+ * @brief ISR-safe setter: drives a pin low. IRAM-resident (IRAM_ATTR), so it can be called from an ISR.
+ * @param ctx The GPIO number, cast to a pointer.
+ */
 static void IRAM_ATTR fast_low_isr(void* ctx) {
   gpio_ll_set_level(&GPIO, (gpio_num_t)(uintptr_t)ctx, 0u);
 }
 
+/**
+ * @brief ISR-safe setter: drives a pin high. IRAM-resident (IRAM_ATTR), so it can be called from an ISR.
+ * @param ctx The GPIO number, cast to a pointer.
+ */
 static void IRAM_ATTR fast_high_isr(void* ctx) {
   gpio_ll_set_level(&GPIO, (gpio_num_t)(uintptr_t)ctx, 1u);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_FAST_DRIVE (read, LOCAL)
- * Returns IRAM-resident ISR-safe low/high setters for a caller-owned output pin.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_FAST_DRIVE (read, LOCAL): returns the IRAM-resident, ISR-safe low and high setters of a
+ * digital output pin the caller owns or that is free.
+ * @param c The device.
+ * @param args The pin.
+ * @return CMD_REPLY with the setters and their context, or an error (the pin check, or the pin is not a digital output).
+ */
 OP_DECLARE_READ(CONTRACT_IO, OP_FAST_DRIVE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   esp_gpio_pin_t* p;
@@ -373,10 +484,12 @@ OP_DECLARE_READ(CONTRACT_IO, OP_FAST_DRIVE) {
                    .ctx = (void*)(uintptr_t)args->pin);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_VOLTAGE (read)
- * Returns the ADC task's latest filtered voltage reading in mV.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_VOLTAGE (read): returns the ADC task's latest filtered voltage reading of an ADC pin, in mV.
+ * @param c The device.
+ * @param args The pin.
+ * @return CMD_REPLY with the voltage, or the pin check error, or ERR_IO_WRONG_MODE, or ERR_IO_PIN_UNCONFIGURED.
+ */
 OP_DECLARE_READ(CONTRACT_IO, OP_VOLTAGE) {
   ERR_TRY(sys_io_pins_check(&c->pins, c->id, args->pin));
   esp_gpio_pin_t* p;
@@ -390,9 +503,13 @@ OP_DECLARE_READ(CONTRACT_IO, OP_VOLTAGE) {
 
 /* ---- Pin interrupts ---- */
 
-/* An edge of an armed digital pin. The ISR service is installed without ESP_INTR_FLAG_IRAM, so this runs with the
- * cache on and may call flash code. A publish from an ISR is always deferred to the event task, and a drop there is
- * counted and reported by it: the publish returns NULL. */
+/**
+ * @brief The edge interrupt of an armed digital pin: publishes its edge (rising or falling), debounced for a switch.
+ * The ISR service is installed without ESP_INTR_FLAG_IRAM, so this runs with the cache on and may call flash code. A
+ * publish from an ISR is always deferred to the event task, and a drop there is counted and reported by it: the publish
+ * returns NULL.
+ * @param arg The pin's esp_gpio_pin_t.
+ */
 static void pin_isr(void* arg) {
   esp_gpio_pin_t* pin = arg;
   const uint8_t mode = pin->intr.mode;
@@ -416,7 +533,14 @@ static void pin_isr(void* arg) {
   (void)err;
 }
 
-// A digital pin's edge interrupt armed or disarmed (the lock of the pins held).
+/**
+ * @brief Arms or disarms the edge interrupt of a digital pin. Needs the lock of the pins held. A failed arm leaves the
+ * pin disarmed.
+ * @param c The device.
+ * @param[in,out] p The pin.
+ * @param cfg The interrupt config: the mode (an edge, or SYS_IO_INTR_DISABLE) and the debounce flag.
+ * @return NULL, ERR_IO_FEATURE_UNSUPPORTED for a mode a digital pin cannot do, or the GPIO error.
+ */
 static err_h arm_digital(const gpio_t* c, esp_gpio_pin_t* p, const sys_io_intr_cfg_t* cfg) {
   const gpio_num_t pin = (gpio_num_t)p->io_num;
   if (cfg->mode == SYS_IO_INTR_DISABLE) {
@@ -440,7 +564,14 @@ static err_h arm_digital(const gpio_t* c, esp_gpio_pin_t* p, const sys_io_intr_c
   return err;
 }
 
-// An ADC pin's thresholds armed or disarmed (the lock of the pins held); the ADC task checks them on every reading.
+/**
+ * @brief Arms or disarms the threshold and window events of an ADC pin. Needs the lock of the pins held. The ADC task
+ * checks them on every reading.
+ * @param c The device.
+ * @param[in,out] p The ADC pin.
+ * @param cfg The interrupt config: the mode, and the thresholds, hysteresis and event counter of the ADC.
+ * @return NULL, ERR_IO_FEATURE_UNSUPPORTED for both edges, or the range error of the window.
+ */
 static err_h arm_adc(const gpio_t* c, esp_gpio_pin_t* p, const sys_io_intr_cfg_t* cfg) {
   ERR_CHECK(cfg->mode != SYS_IO_INTR_MODE_BOTH_EDGES, ERR_IO_FEATURE_UNSUPPORTED, .id = c->id, .pin = p->io_num);
   if (cfg->mode == SYS_IO_INTR_ADC_WINDOW_OUTSIDE || cfg->mode == SYS_IO_INTR_ADC_WINDOW_INSIDE) {
@@ -452,11 +583,13 @@ static err_h arm_adc(const gpio_t* c, esp_gpio_pin_t* p, const sys_io_intr_cfg_t
   return NULL;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_INTR (write)
- * Arms digital edge (ISR) or ADC threshold/window events on a pin (`IO_EVENTS`,
+/**
+ * @brief CONTRACT_IO OP_INTR (write): arms digital edge (ISR) or ADC threshold and window events on a pin (`IO_EVENTS`,
  * channel = pin). Re-arming replaces the previous configuration.
- ******************************************************************************/
+ * @param c The device.
+ * @param args The pin and its interrupt config.
+ * @return NULL, ERR_BAD_ARG for an unknown mode or debounce flag, the pin check error, or the arm error.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_INTR) {
   ERR_CHECK(args->cfg.mode <= SYS_IO_INTR_ADC_WINDOW_INSIDE && args->cfg.debounce <= 1, ERR_BAD_ARG);
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
@@ -476,10 +609,12 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_INTR) {
   return err;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_PWM_FREQ (write)
- * Sets the LEDC timer frequency for a PWM pin.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_PWM_FREQ (write): sets the LEDC timer frequency of a PWM pin.
+ * @param c The device.
+ * @param args The pin and the frequency, in Hz (ESP_GPIO_PWM_FREQ_MIN_HZ..ESP_GPIO_PWM_FREQ_MAX_HZ).
+ * @return NULL, or the pin check, range or PWM error.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_PWM_FREQ) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   ERR_CHECK_RANGE(args->frequency_Hz, ESP_GPIO_PWM_FREQ_MIN_HZ, ESP_GPIO_PWM_FREQ_MAX_HZ);
@@ -493,10 +628,12 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_PWM_FREQ) {
   return err;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_PWM_DUTY (write)
- * Sets the LEDC PWM duty cycle (0..IO_PWM_DUTY_MAX) for a PWM pin.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_IO OP_PWM_DUTY (write): sets the LEDC PWM duty cycle of a PWM pin.
+ * @param c The device.
+ * @param args The pin and the duty, 0..IO_PWM_DUTY_MAX.
+ * @return NULL, or the pin check, range or PWM error.
+ */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_PWM_DUTY) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   ERR_CHECK_RANGE(args->duty, 0, IO_PWM_DUTY_MAX);
@@ -526,22 +663,23 @@ SYS_IO_VOLTAGES_HANDLER
 
 /* ---- Lifecycle ---- */
 
-/*******************************************************************************
- * CONTRACT_SYS_DEVICE : OP_RESET (write)
- * Releases user-configured pins while preserving pins locked by other devices.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_SYS_DEVICE OP_RESET (write): releases the user-configured pins, preserving the pins locked by other
+ * devices.
+ * @param c The device.
+ * @return NULL, or the first release error.
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return release_pins(c, false);
 }
 
-/*******************************************************************************
- * ESP_GPIO : suspend (lifecycle)
- * Puts every PWM (duty 0) and the unlocked digital outputs (push-pull low,
- * open-drain released) into safe state while saving values for resume. A PWM
- * goes off also when another device holds its pin: this chip generates it, and
- * once it is suspended the owner's writes are refused. A locked digital output
- * stays with its owner.
- ******************************************************************************/
+/**
+ * @brief Suspend hook: puts every PWM pin (duty 0) and the unlocked digital outputs (push-pull low, open-drain released)
+ * into a safe state, saving their values for resume. A PWM goes off also when another device holds its pin: this chip
+ * generates it, and once it is suspended the owner's writes are refused. A locked digital output stays with its owner.
+ * @param c The device.
+ * @return NULL, or the first error.
+ */
 static err_h suspend(gpio_t* c) {
   err_h err = NULL;
   esp_gpio_lock();
@@ -568,11 +706,12 @@ static err_h suspend(gpio_t* c) {
   return err;
 }
 
-/*******************************************************************************
- * ESP_GPIO : resume (lifecycle)
- * Restores PWM duties and output levels saved by suspend; failing pins remain
- * marked suspended so resume can be retried.
- ******************************************************************************/
+/**
+ * @brief Resume hook: restores the PWM duties and output levels saved by suspend. A failing pin remains marked suspended,
+ * so resume can be retried.
+ * @param c The device.
+ * @return NULL, or the first error.
+ */
 static err_h resume(gpio_t* c) {
   err_h err = NULL;
   esp_gpio_lock();
@@ -594,9 +733,13 @@ static err_h resume(gpio_t* c) {
 
 /* ---- Create ---- */
 
-/* The device's resource: every configured pin back to unconfigured, the locked ones too, and the instance let go. The
- * devices that locked pins are gone by then (REMOVE is refused while one uses this device). The ISR service and the ADC
- * task stay: they are set up once per boot. */
+/**
+ * @brief The device's resource: every configured pin back to unconfigured, the locked ones too, and the instance let go.
+ * The devices that locked pins are gone by then (REMOVE is refused while one uses this device). The ISR service and the
+ * ADC task stay: they are set up once per boot.
+ * @param arg The device (gpio_t*).
+ * @return The first release error, or NULL.
+ */
 static err_h instance_release(void* arg) {
   gpio_t* c = arg;
   if (s_gpio.dev != c) {
@@ -608,11 +751,14 @@ static err_h instance_release(void* arg) {
   return err;
 }
 
-/*******************************************************************************
- * ESP_GPIO : create (init)
- * Registers singleton instance resource, builds valid SoC pin mask, locks
- * reserved native/USB-JTAG pins, installs ISR service and starts ADC task.
- ******************************************************************************/
+/**
+ * @brief CREATE (init): registers the singleton instance resource, builds the valid SoC pin mask, locks the reserved
+ * native and USB-JTAG pins, installs the ISR service and starts the ADC task.
+ * @param id The device id.
+ * @param c The device.
+ * @param cfg The CREATE config (none).
+ * @return NULL, ERR_DEV_ID_TAKEN when a device already exists, or the first setup error.
+ */
 static err_h create(uint8_t id, gpio_t* c, const esp_gpio_cfg_t* cfg) {
   ERR_CHECK(s_gpio.dev == NULL, ERR_DEV_ID_TAKEN, .id = s_gpio.device_id);
   c->id = id;
@@ -640,12 +786,10 @@ static err_h create(uint8_t id, gpio_t* c, const esp_gpio_cfg_t* cfg) {
   return NULL;
 }
 
-/*******************************************************************************
- * ESP_GPIO : type registration (k_ops & SYS_DEVICE_TYPE_DEFINE)
- * Exposes lifecycle reset and IO contract + shared pin handlers (no VOLTAGE
- * write and no own ops).
- ******************************************************************************/
-
+/**
+ * @brief The op table (k_ops): exposes the lifecycle reset, the IO contract and the shared pin handlers. No VOLTAGE
+ * write, and no own ops.
+ */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY(CONTRACT_IO, OP_LEVEL),       OP_ENTRY_W(CONTRACT_IO, OP_TOGGLE),  OP_ENTRY_W(CONTRACT_IO, OP_PWM_DUTY),

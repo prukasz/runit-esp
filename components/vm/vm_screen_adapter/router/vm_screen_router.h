@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file vm_screen_router.h
  * @brief Remote interface of vm_screen_adapter: the ops under the root key MODULE_ID_VM_SCREEN (packed,
  *        little-endian). The app sends them after the program's OPEN, as part of the program; the next OPEN or
  *        RESET drops them. The router registers itself (ROUTER_MODULE_REGISTER), so no component names it. It only

@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_policy.c
+ * @brief Per-device fault response policy engine (sys_device_policy.h): tracks device lifecycle events, queues
+ * actionable error chains and executes responses on the dedicated policy task.
+ */
+
 #include "sys_device_policy.h"
 
 #include "err_record.h"
@@ -11,9 +17,10 @@
 #include "router_queue_errors.h"
 #include "utils.h"
 
+/** @brief Log tag for policy task messages. */
 #define TAG __FILE_NAME__
 
-// A value of `actions[]` in this class is a response of the policy itself, not a record.
+/** @brief Action class prefix reserved for built-in policy responses rather than stored records. */
 #define RESPONSE_CLASS 0xFFu
 
 /* ----------------------------------------------------------------------------
@@ -21,21 +28,22 @@
  * reporting task), so the table has a short critical section of its own.
  * ------------------------------------------------------------------------- */
 
+/** @brief Policy table indexed by device ID, kept in PSRAM BSS. */
 static struct {
   struct {
-    sys_device_error_policy_t policy;
-    bool present;  // the device exists (CREATED, not yet REMOVED)
-    uint8_t gen;   // the generation of that device (its CREATED): a REMOVED of another one is not its
-  } e[SYS_DEVICE_COUNT];
-} s_pol U_PSRAM_BSS;  // zero at the start
+    sys_device_error_policy_t policy;  /**< Configured importance and per-severity actions */
+    bool present;                      /**< true while device exists (CREATED, not yet REMOVED) */
+    uint8_t gen;                       /**< Device generation from CREATED: guards against stale REMOVED */
+  } e[SYS_DEVICE_COUNT];               /**< Per-device entries */
+} s_pol U_PSRAM_BSS;
 
+/** @brief Spinlock guarding s_pol for lock-free reads from the error sink without taking the device registry lock. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
-/* The chains that need a response, as records (err_record), from the task that reported them to the policy's own:
- * that task holds no lock of a device, so the response (a sweep, a device op) reaches every device, the failing one
- * included. */
+/** @brief Ringbuffer carrying serialized error records from reporting tasks to the policy task. */
 U_RINGBUFFER_DEFINE(sys_device_policy_ring, CONFIG_SYS_DEVICE_POLICY_QUEUE_BYTES, RINGBUF_TYPE_NOSPLIT);
 
+/** @brief Task handle and stack for the asynchronous fault-response task. */
 U_TASK_DEFINE(sys_device_policy_task_h, CONFIG_SYS_DEVICE_POLICY_TASK_STACK);
 
 bool sys_device_policy_get(uint8_t id, sys_device_error_policy_t* out) {
@@ -51,6 +59,11 @@ bool sys_device_policy_get(uint8_t id, sys_device_error_policy_t* out) {
   return present;
 }
 
+/**
+ * @brief Tells whether `action` is a built-in policy response (class RESPONSE_CLASS) rather than a stored action ID.
+ * @param[in] action Action value from sys_device_error_policy_t::actions.
+ * @return true for a built-in response.
+ */
 static bool is_response(uint32_t action) {
   return (action >> 24) == RESPONSE_CLASS;
 }
@@ -80,6 +93,12 @@ err_h sys_device_policy_set(uint8_t id, const sys_device_error_policy_t* p) {
  * REMOVED counts only for the device whose CREATED was taken.
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Inline device lifecycle listener: creates default policy (LOW) on CREATED and clears it on matching REMOVED.
+ * @param[in] event SYS_DEVICE_EV_CREATED or SYS_DEVICE_EV_REMOVED.
+ * @param[in] ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_device(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint16_t id = event->key.source;
@@ -105,7 +124,12 @@ static err_h on_device(const sys_event_t* event, void* ctx) {
  * The response to a reported chain: the policy's task
  * ------------------------------------------------------------------------- */
 
-// LOW lets CRITICAL through, MEDIUM also HIGH, HIGH also MEDIUM, CRITICAL also LOW. NONE nothing.
+/**
+ * @brief Checks whether error severity `sev` passes a device's configured `importance` filter.
+ * @param[in] importance sys_device_importance_e.
+ * @param[in] sev        Error severity (ERR_SEV_*).
+ * @return true if admitted.
+ */
 static bool admitted(uint8_t importance, uint8_t sev) {
   if (importance == SYS_DEVICE_IMPORTANCE_NONE || sev == ERR_SEV_NONE) {
     return false;
@@ -113,7 +137,11 @@ static bool admitted(uint8_t importance, uint8_t sev) {
   return sev == ERR_SEV_CRITICAL || (uint32_t)sev + importance > ERR_SEV_CRITICAL;
 }
 
-// Critical: the board's safe state (SAFE stops the VM, then every device is suspended: outputs safe).
+/**
+ * @brief Enters the board's safe state on a critical fault (SAFE stops the VM, then every device is suspended).
+ * @param[in] id Failing device ID, or SYS_DEVICE_ID_NONE.
+ * @return NULL on success, or error wrapped in ERR_DEV_FAULT_RESPONSE.
+ */
 static err_h system_fault(uint8_t id) {
   ESP_LOGE(TAG, "critical error (device %u): the safe state", (unsigned)id);
   err_h err = sys_system_enter_safe_state(SYS_SAFE_FAULT, id);
@@ -124,7 +152,12 @@ static err_h system_fault(uint8_t id) {
   return err;
 }
 
-// The device's own response: the op on the device that failed, a write like any other.
+/**
+ * @brief Runs a built-in policy response (SUSPEND or RESET) directly on the failing device.
+ * @param[in] id     Device ID.
+ * @param[in] action SYS_DEVICE_RESPONSE_*.
+ * @return NULL on success, ERR_BAD_ARG, or the device write error.
+ */
 static err_h run_response(uint8_t id, uint32_t action) {
   switch (action) {
     case SYS_DEVICE_RESPONSE_SUSPEND:
@@ -136,8 +169,13 @@ static err_h run_response(uint8_t id, uint32_t action) {
   }
 }
 
-/* A stored action (sys_actions), queued on the router. Not when the chain is that action's own failure (one of its
-   steps, ERR_ACTION_STEP): the action would answer itself without end. */
+/**
+ * @brief Queues a stored action record on the router unless the chain originated from a failing step of that very
+ * action (preventing feedback loops).
+ * @param[in] action Stored record ID.
+ * @param[in] chain  Error chain being handled.
+ * @return NULL if skipped or queued, or sys_actions_request() error.
+ */
 static err_h run_action(uint32_t action, err_h chain) {
   uint32_t left = ERR_CHAIN_MAX;
   for (err_h n = chain; n != NULL && left-- > 0; n = err_cause(n)) {
@@ -148,7 +186,14 @@ static err_h run_action(uint32_t action, err_h chain) {
   return sys_actions_request(action, false);
 }
 
-// Runs the device's configured action (a built-in response or a stored action).
+/**
+ * @brief Executes the device's configured response (built-in or stored action) and wraps any failure.
+ * @param[in] id     Device ID.
+ * @param[in] sev    Admitted severity.
+ * @param[in] action Built-in response or stored record ID.
+ * @param[in] chain  Error chain being handled.
+ * @return NULL on success, or error wrapped in ERR_DEV_FAULT_RESPONSE.
+ */
 static err_h device_fault(uint8_t id, uint8_t sev, uint32_t action, err_h chain) {
   err_h err = is_response(action) ? run_response(id, action) : run_action(action, chain);
   if (err != NULL) {
@@ -158,15 +203,26 @@ static err_h device_fault(uint8_t id, uint8_t sev, uint32_t action, err_h chain)
   return err;
 }
 
+/**
+ * @brief Checks whether the chain already contains ERR_DEV_FAULT_RESPONSE (to avoid recursive policy runs).
+ * @param[in] chain Error chain.
+ * @return true if ERR_DEV_FAULT_RESPONSE is present.
+ */
 static bool is_response_failure(err_h chain) {
   return err_find(chain, ERR_DEV_FAULT_RESPONSE) != NULL;
 }
 
-/* The policy on one chain. Walks from the outermost node: each device (ERR_DEV_ID) once, at its first mention, with
- * the severity from there down; a device at importance NONE ends the walk, and so does ERR_REMOTE (the rest is another
- * board's chain; the severity of a device above it still counts all of it). A critical node triggers system_fault()
- * at most once per chain. With `act` the responses run and the first failure is returned; without it nothing runs and
- * `*needed` says whether at least one real response would run (so no-op errors are never queued). */
+/**
+ * @brief Evaluates (and optionally executes) the fault policy along an error chain from outermost node inward.
+ *
+ * Each device (ERR_DEV_ID) is visited once at its first mention with severity from there down; importance NONE or
+ * ERR_REMOTE stops the walk. A critical node enters safe state at most once per chain.
+ *
+ * @param[in]  chain  Error chain to inspect.
+ * @param[in]  act    true to execute responses on the policy task; false to dry-run and set `*needed`.
+ * @param[out] needed Set to true when at least one response applies.
+ * @return First response failure when `act` is true, else NULL.
+ */
 static err_h walk(err_h chain, bool act, bool* needed) {
   err_h first = NULL;
   uint64_t handled = 0;  // bit i: device i handled already
@@ -248,8 +304,10 @@ err_h sys_device_policy_handle(err_h chain) {
   return NULL;
 }
 
-/* The policy's task: a record becomes a chain again and the policy runs on it. A response's failure is reported from
- * here (it holds ERR_DEV_FAULT_RESPONSE and comes from this task, so it is not handled again). */
+/**
+ * @brief Policy task entry point: pops queued error records, reconstructs each chain and executes walk().
+ * @param[in] arg Unused.
+ */
 static void policy_task(void* arg) {
   (void)arg;
   while (1) {
@@ -273,7 +331,7 @@ static void policy_task(void* arg) {
   }
 }
 
-// Before app_main: the device events it answers, and its task (static: stack and TCB in U_TASK_DEFINE).
+/** @brief Constructor: subscribes to device lifecycle events and starts policy_task before app_main. */
 __attribute__((constructor)) static void policy_start(void) {
   uint16_t handle;
   err_boot(sys_event_subscribe((sys_event_key_t){.tag = SYS_DEVICE_EV_CREATED, .source = SYS_EVENT_ANY_SOURCE,

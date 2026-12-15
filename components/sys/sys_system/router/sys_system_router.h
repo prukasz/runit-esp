@@ -1,3 +1,9 @@
+/**
+ * @file sys_system_router.h
+ * @brief The system router ops (MODULE_ID_SYS): wire structs and command table for PING, STOP, RESTART, DEADMAN,
+ * BYE, TIME, SAFE, SAFE_LEAVE and TASKS.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -9,7 +15,7 @@
 extern "C" {
 #endif
 
-/* Ops under the root key MODULE_ID_SYS (SYS_SYSTEM.MD "Remote"), packed, little-endian; contract_sys.json names them.
+/* Ops under the root key MODULE_ID_SYS (sys_system.md "Remote"), packed, little-endian; contract_sys.json names them.
  * Never renumber; 0x05 and 0x08 are unused: never assign them. Whether a command runs urgent is the client's choice
  * (ROUTER_FLAG_URGENT). The router registers itself (ROUTER_MODULE_REGISTER). */
 

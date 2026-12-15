@@ -1,3 +1,9 @@
+/**
+ * @file sys_board_router.c
+ * @brief The board profile router handlers: exposes JSON_APPEND, JSON_ERASE, JSON_INFO and JSON_READ over
+ * sys_board_internal.h.
+ */
+
 #include "sys_board_router.h"
 
 #include "sys_board_internal.h"
@@ -19,6 +25,7 @@ ROUTER_READ(BOARD, OP_JSON_READ) {
   return nvs_store_json_get(sys_board_json(), args->chunk, out->data, out->cap, &out->len);
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(BOARD, OP_JSON_APPEND),
     ROUTER_ENTRY_W(BOARD, OP_JSON_ERASE),

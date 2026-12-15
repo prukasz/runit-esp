@@ -1,9 +1,19 @@
+/**
+ * @file sys_ble_errors.h
+ * @brief Error definitions of the BLE subsystem (MODULE_ID_BLE).
+ */
+
 #pragma once
 
 #include "errors.h"
 #include "sys_ble_id.h"
 
-// ERR_BLE_STACK: NimBLE's init or a host call; ERR_BLE_GATT: adding / deleting a service; ERR_BLE_FRAG: frame dropped.
+/**
+ * @brief Error map of the BLE subsystem: ERR_BLE_STACK covers NimBLE init/host calls, ERR_BLE_GATT adding or deleting
+ * a service, and ERR_BLE_FRAG a dropped reassembly frame.
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_BLE_MAP(X, M)                                                                                           \
   X(M, ERR_BLE_STACK,      1,  ERR_SEV_HIGH,   { int32_t rc; })                                                         \
   X(M, ERR_BLE_ADV,        2,  ERR_SEV_MEDIUM, { int32_t rc; })                                                         \

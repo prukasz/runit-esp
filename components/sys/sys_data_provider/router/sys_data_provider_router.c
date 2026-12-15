@@ -11,16 +11,21 @@
 #include "kconfig/sys_data_provider.h"
 #include "sys_data_provider_internal.h"
 
-// Op codes: MODULE_ID_PROVIDER in the high byte; never renumber.
-#define CONTRACT_PROVIDER_OP_CREATE ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x00u))  // W [type u8][flags u8][cfg]
-#define CONTRACT_PROVIDER_OP_REMOVE ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x01u))  // W
-#define CONTRACT_PROVIDER_OP_LIST   ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x02u))  // R [u8 count][row...]
-#define CREATE_HDR                  2u  // [type u8][flags u8] before the cfg
+/** @brief Op codes: MODULE_ID_PROVIDER in the high byte; never renumber. */
+#define CONTRACT_PROVIDER_OP_CREATE ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x00u))  /**< W [type u8][flags u8][cfg] */
+#define CONTRACT_PROVIDER_OP_REMOVE ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x01u))  /**< W */
+#define CONTRACT_PROVIDER_OP_LIST   ((uint16_t)((MODULE_ID_PROVIDER << 8) | 0x02u))  /**< R [u8 count][row...] */
+/** @brief Size of CREATE header `[type u8][flags u8]` preceding driver cfg. */
+#define CREATE_HDR                  2u
 
-// A LIST row on the wire is the registry's row as it is: [provider u8][type u8][state u8].
+/* A LIST row on the wire is the registry's row as it is: [provider u8][type u8][state u8]. */
 _Static_assert(sizeof(sys_data_provider_row_t) == 3, "LIST row: 3 B");
 
-// LIST: [u8 count][row...].
+/**
+ * @brief Formats the LIST reply (`[u8 count][row...]`).
+ * @param[out] out Reply buffer.
+ * @return NULL on success, or ERR_CMD_OUT_FULL.
+ */
 static err_h list(cmd_out_t* out) {
   sys_data_provider_row_t rows[CONFIG_SYS_DATA_PROVIDER_MAX];
   const uint8_t n = (uint8_t)sys_data_provider_list(rows);

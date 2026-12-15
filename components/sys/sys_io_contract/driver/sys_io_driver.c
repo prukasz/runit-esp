@@ -1,3 +1,8 @@
+/**
+ * @file sys_io_driver.c
+ * @brief The driver side of IO: the pin state of a device with pins (lock, checks, the LEVELS / VOLTAGES reads) and the
+ * pin claims of a device that uses another device's pin (take, drive, release). The declarations are in sys_io_driver.h.
+ */
 #include "sys_io_driver.h"
 
 #include <string.h>
@@ -6,6 +11,12 @@
 
 _Static_assert(SYS_IO_PINS_MAX == 64, "the masks are u64");
 
+/**
+ * @brief Whether a pin is locked.
+ * @param[in] s   The device's state
+ * @param[in] pin Pin index
+ * @return true when the pin is locked, by any owner
+ */
 static bool is_locked(const sys_io_pins_t* s, uint8_t pin) {
   return (s->locked & (1ULL << pin)) != 0;
 }
@@ -58,7 +69,17 @@ err_h sys_io_pins_check_mask(const sys_io_pins_t* s, uint8_t dev, uint64_t pins)
   return NULL;
 }
 
-// The device's own read of one pin into `answer` (`size` bytes); *got false, and no error, for a pin not set up for it.
+/**
+ * @brief Reads one pin with the device's own read into `answer`. A pin not set up for the op (ERR_IO_PIN_UNCONFIGURED,
+ * ERR_IO_WRONG_MODE) is no error: `*got` is false then.
+ * @param[in]  ctx    The driver's struct, given to `read`
+ * @param[in]  read   The device's read of the op
+ * @param[in]  pin    Pin index
+ * @param[out] answer The answer's storage
+ * @param[in]  size  The answer's size in bytes
+ * @param[out] got    true when the read answered exactly `size` bytes
+ * @return The error of the read, except the two above
+ */
 static err_h read_pin(void* ctx, cmd_f read, uint8_t pin, void* answer, uint32_t size, bool* got) {
   cmd_out_t one = {.data = answer, .cap = size};
   err_h err = read(ctx, (cmd_in_t){.data = &pin, .len = sizeof(pin)}, &one);
@@ -107,7 +128,11 @@ err_h sys_io_read_voltages(void* ctx, const sys_io_pins_t* s, uint8_t dev, cmd_f
 /* A device's own pins: take / drive in one order for every driver; the release is the registry's (a resource of the
  * owner). */
 
-// The owner's resource: undoes what was done to the pin (unsubscribe, unlock, reset; not the reset with `keep`).
+/**
+ * @brief The owner's resource: undoes what was done to the pin (unsubscribe, unlock, reset; not the reset with `keep`).
+ * @param[in,out] arg The pin's sys_io_claim_t
+ * @return The first error of the undo steps, or NULL
+ */
 static err_h release(void* arg) {
   sys_io_claim_t* p = arg;
   err_h err = NULL;
@@ -128,14 +153,28 @@ static err_h release(void* arg) {
   return err;
 }
 
-// Declares the use of the pin's device and makes the pin a resource of `owner`, before anything is done to it.
+/**
+ * @brief Declares the use of the pin's device and makes the pin a resource of `owner`, before anything is done to it.
+ * @param[in]  owner The owner's device ID
+ * @param[out] p     The pin's claim; its `pin` is set
+ * @param[in]  pin   The pin
+ * @return The error of sys_device_use or of sys_device_res_add
+ */
 static err_h take(uint8_t owner, sys_io_claim_t* p, sys_io_pin_t pin) {
   p->pin = pin;
   ERR_TRY(sys_device_use(owner, pin.device));
   return sys_device_res_add(owner, &p->res, release, p);
 }
 
-// Subscribes the pin's `event` to the owner's own op `op`, inline: in the publisher's task (an I2C read, no delay).
+/**
+ * @brief Subscribes the pin's `event` to the owner's own op `op`, inline: in the publisher's task (an I2C read, no
+ * delay). Does nothing for `event` 0.
+ * @param[in]  owner The owner's device ID
+ * @param[out] p     The pin's claim; `sub` and `subscribed` are set on success
+ * @param[in]  event Event tag (IO_EV_*), 0: none
+ * @param[in]  op    The owner's own op (its SYS_DEVICE_OWN table)
+ * @return ERR_BAD_ARG for an `op` that is not an own op, or the error of the subscription
+ */
 static err_h subscribe(uint8_t owner, sys_io_claim_t* p, uint32_t event, uint16_t op) {
   if (event == 0) {
     return NULL;
@@ -149,7 +188,7 @@ static err_h subscribe(uint8_t owner, sys_io_claim_t* p, uint32_t event, uint16_
 
 err_h sys_io_claim(uint8_t owner, sys_io_claim_t* p, sys_io_pin_t pin, sys_io_mode_e mode, uint32_t event,
                    uint16_t op) {
-  p->pin = pin;  // SYS_IO_PIN_NONE stays NONE: the struct's pin is what the driver checks
+  p->pin = pin;  // p->pin keeps SYS_IO_PIN_NONE: nothing below is done for it
   if (!sys_io_pin_valid(pin)) {
     return NULL;
   }

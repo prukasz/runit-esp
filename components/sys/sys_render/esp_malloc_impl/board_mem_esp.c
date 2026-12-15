@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file board_mem_esp.c
  * @brief The memory contract (sys_render_buff_interface.h) on ESP-IDF's heap_caps. Not tested in
  *        TDD.
  *
@@ -19,7 +19,11 @@
 /** @brief Alignment of any other block */
 #define ANY_ALIGN 8u
 
-/** @brief heap_caps flags for BOARD_MEM_* caps; 0 when the board cannot give the combination */
+/**
+ * @brief The heap_caps flags for BOARD_MEM_* caps; 0 when the board cannot give the combination.
+ * @param[in] caps BOARD_MEM_* OR-ed, what the block must be
+ * @return The MALLOC_CAP_* flags, or 0
+ */
 static uint32_t to_heap_caps(uint32_t caps)
 {
     const bool internal = (caps & BOARD_MEM_INTERNAL) != 0;
@@ -36,7 +40,7 @@ static uint32_t to_heap_caps(uint32_t caps)
 #endif
     uint32_t heap = MALLOC_CAP_8BIT;
     if (spiram) {
-        heap |= MALLOC_CAP_SPIRAM; /* DMA on PSRAM: the alignment, see @file */
+        heap |= MALLOC_CAP_SPIRAM; /* DMA on PSRAM: the block is aligned to the cache line (file comment) */
     } else if (internal) {
         heap |= MALLOC_CAP_INTERNAL;
     }

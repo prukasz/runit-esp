@@ -1,7 +1,8 @@
 /**
- * @file
- * @brief sys_screen's tables (sys_screen_props.c): the properties of each widget type and what each property takes.
- *        Private to sys_screen; sys_screen_prop_size (sys_screen.h) is how others read a property's value size.
+ * @file sys_screen_props.h
+ * @brief sys_screen's tables (sys_screen_props.c): the properties of each widget type and what each property
+ *        takes. Private to sys_screen; sys_screen_prop_size (sys_screen.h) is how others read a property's
+ *        value size.
  */
 #pragma once
 

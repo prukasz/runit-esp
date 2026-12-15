@@ -1,12 +1,3 @@
-#pragma once
-
-#include "cmd_table.h"
-#include "router.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
  * @file router_table.h
  * @brief A module's router written from its op table (cmd_table.h), the one way to write a module's commands: the
@@ -20,6 +11,15 @@ extern "C" {
  *        static const router_op_t k_ops[] = {ROUTER_ENTRY(PWRM, OP_PSU), ROUTER_ENTRY_R(PWRM, OP_MATRIX), ...};
  *        ROUTER_MODULE(sys_power_manager_router, k_ops)
  */
+
+#pragma once
+
+#include "cmd_table.h"
+#include "router.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /** @brief The read handler of op OP_NAME: its body sees `args` (the key, P_key_OP_NAME_t) and `out` (and `c`, the ctx: NULL
  * from the root). */
@@ -56,9 +56,11 @@ extern "C" {
     return set(args);               \
   }
 
-/* The row of op OP_NAME in the module's router_op_t table: both sides, the read or the write. */
+/** @brief The row of op OP_NAME in the module's router_op_t table, with both sides. */
 #define ROUTER_ENTRY(P, name)   {P##_##name, P##_r_##name, P##_w_##name}
+/** @brief The row of op OP_NAME in the module's router_op_t table, with its read side only. */
 #define ROUTER_ENTRY_R(P, name) {P##_##name, P##_r_##name, NULL}
+/** @brief The row of op OP_NAME in the module's router_op_t table, with its write side only. */
 #define ROUTER_ENTRY_W(P, name) {P##_##name, NULL, P##_w_##name}
 
 #ifdef __cplusplus

@@ -1,3 +1,8 @@
+/**
+ * @file sys_system_router.c
+ * @brief The system router handlers: PING, STOP, RESTART, DEADMAN, BYE, TIME, SAFE, SAFE_LEAVE and TASKS.
+ */
+
 #include "sys_system_router.h"
 
 #include <string.h>
@@ -9,9 +14,11 @@
 #include "sys_session.h"
 #include "sys_system.h"
 
+/** @brief Log tag for system router handlers. */
 #define TAG __FILE_NAME__
 
-#define TASKS_MAX 32u  // the tasks a TASKS read takes in (TaskStatus_t on the router's stack); one answer holds fewer
+/** @brief Maximum FreeRTOS tasks sampled on the stack during OP_TASKS (reply fits fewer). */
+#define TASKS_MAX 32u
 
 _Static_assert(sizeof(((sys_system_task_t*)0)->name) == CONFIG_FREERTOS_MAX_TASK_NAME_LEN, "a task's name");
 
@@ -96,6 +103,7 @@ ROUTER_READ(SYS, OP_TASKS) {
   return NULL;
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_R(SYS, OP_PING),       ROUTER_ENTRY_W(SYS, OP_STOP), ROUTER_ENTRY_W(SYS, OP_RESTART),
     ROUTER_ENTRY(SYS, OP_DEADMAN),      ROUTER_ENTRY_W(SYS, OP_BYE),  ROUTER_ENTRY(SYS, OP_TIME),

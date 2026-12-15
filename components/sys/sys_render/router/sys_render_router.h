@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_router.h
  * @brief Remote interface of sys_render: the ops under the root key MODULE_ID_RENDER (packed,
  *        little-endian). The router registers itself (ROUTER_MODULE_REGISTER), so no component
  *        names it. It only calls the API of sys_render.h, with no logic of its own.
@@ -21,6 +21,7 @@ extern "C" {
  *   OP_ROTATION: read answers the rotation, write turns the display
  *   OP_START:    write starts drawing
  *   OP_STOP:     write stops drawing
+ *   OP_TEST_SCREEN: write draws the test screen
  */
 #define RENDER_OPERATIONS(X, P)                                                                    \
     X(P, OP_INSTALL, 0x01, cmd_none_t, sys_render_install_t, 0)                                    \

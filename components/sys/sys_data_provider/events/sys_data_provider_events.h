@@ -1,11 +1,17 @@
+/**
+ * @file sys_data_provider_events.h
+ * @brief Events published by the data provider registry (MODULE_ID_PROVIDER): CREATED, REMOVED, UP and DOWN.
+ */
+
 #pragma once
 
 #include "sys_data_provider_id.h"
 #include "sys_event.h"
 
-/*
- * Events of the providers (module MODULE_ID_PROVIDER, 0x2B): what happened to a provider and to its line. A provider's
- * data are bytes of the data matrix; what is not bytes (it exists, it is gone, its line is up or down) is an event.
+/**
+ * @brief Events of the providers (module MODULE_ID_PROVIDER, 0x2B): what happened to a provider and to its line. A
+ * provider's data are bytes of the data matrix; what is not bytes (it exists, it is gone, its line is up or down) is
+ * an event.
  *
  * Source = the provider's id. Channel = 0.
  *

@@ -1,16 +1,5 @@
-#pragma once
-
-#include <stdbool.h>
-#include <stdint.h>
-
-#include "sys_device_driver.h"
-#include "sys_io_contract.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
+ * @file sys_io_driver.h
  * @brief The driver side of IO (analogous to sys_device_driver.h): both for a device with pins (its sys_io_pins_t
  * state, checks, and lock ops) and for a device that claims another device's pin (sys_io_claim_t, take/drive, and
  * automatic release as a resource of its owner).
@@ -30,9 +19,21 @@ extern "C" {
  *
  * The caller's side (contract ops, wrappers, events) is sys_io_contract.h.
  */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "sys_device_driver.h"
+#include "sys_io_contract.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* ---- Pin state of a device with pins ---- */
 
+/** @brief Most pins a device has: one bit per pin in the u64 masks. */
 #define SYS_IO_PINS_MAX 64u  // a mask has one bit per pin
 
 /** @brief The pin state a device keeps: which pins exist, which are locked and by whom */
@@ -109,7 +110,9 @@ MUST_USE err_h sys_io_pins_unlock(sys_io_pins_t* s, uint8_t dev, uint8_t pin);
   OP_DECLARE_WRITE(CONTRACT_IO, OP_UNLOCK) {                             \
     return sys_io_pins_unlock(&c->pins, c->id, args->pin);               \
   }
-#define SYS_IO_PINS_ENTRIES                                                     \
+
+/** @brief The op table rows of SYS_IO_PINS_HANDLERS (for the device's op table). */
+#define SYS_IO_PINS_ENTRIES                                                    \
   OP_ENTRY_R(CONTRACT_IO, OP_AVAILABLE), OP_ENTRY_R(CONTRACT_IO, OP_LOCKED),   \
   OP_ENTRY_W(CONTRACT_IO, OP_LOCK),      OP_ENTRY_W(CONTRACT_IO, OP_UNLOCK)
 
@@ -166,7 +169,9 @@ MUST_USE err_h sys_io_read_voltages(void* ctx, const sys_io_pins_t* s, uint8_t d
   OP_DECLARE_READ(CONTRACT_IO, OP_LEVELS) {                                                     \
     return sys_io_read_levels(c, &c->pins, c->id, CONTRACT_IO_r_OP_LEVEL, args->pins, out);     \
   }
-#define SYS_IO_VOLTAGES_HANDLER                                                                 \
+
+/** @brief The VOLTAGES read handler, built on the device's own VOLTAGE read (see SYS_IO_LEVELS_HANDLER). */
+#define SYS_IO_VOLTAGES_HANDLER                                                                \
   OP_DECLARE_READ(CONTRACT_IO, OP_VOLTAGES) {                                                   \
     return sys_io_read_voltages(c, &c->pins, c->id, CONTRACT_IO_r_OP_VOLTAGE, args->pins, out); \
   }
@@ -186,9 +191,8 @@ typedef struct {
 
 /**
  * @brief A pin in `mode`, locked: its owner writes it with the IO ops (a PWM duty, a DAC voltage, an ADC pin's
- * thresholds). Its event `event` (0 = no subscription) reaches the owner's own op `op` (`LOCAL`, `TAIL` with
- * `sys_event_t`, `ALWAYS` if it should run while suspended). A device without MODE (fixed-function pins: PCA9685
- * channels, DAC outputs) is fine.
+ * thresholds). Its event `event` (0 = no subscription) reaches the owner's own op `op` (an op of its SYS_DEVICE_OWN
+ * table). A device without MODE (fixed-function pins: PCA9685 channels, DAC outputs) is fine.
  * @param[in]  owner The owner's device ID
  * @param[out] p     What was done to the pin
  * @param[in]  pin   The pin; SYS_IO_PIN_NONE: nothing is done
@@ -247,7 +251,7 @@ MUST_USE err_h sys_io_claim_drive(const sys_io_claim_t* p, bool level);
 
 /**
  * @brief Queries optional ISR-safe fast drive callbacks (OP_FAST_DRIVE) for a locked output pin.
- *        Returns false (with `*out` zeroed) if the pin's IO device does not implement OP_FAST_DRIVE
+ *        Returns false (with `*out` zeroed) if the pin is not locked or its IO device does not implement OP_FAST_DRIVE
  *        (e.g. an I2C GPIO expander or a remote device).
  * @param[in]  p   The taken pin
  * @param[out] out Fast low/high callbacks and their context

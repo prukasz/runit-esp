@@ -1,5 +1,3 @@
-#pragma once
-
 /**
  * @file core_errors.h
  * @brief The core tags (module 0): the errors of the errors component itself and the generic ones every module
@@ -8,13 +6,16 @@
  * types and macros it needs (err_sev_e, ERR_TAGS_DECLARE).
  */
 
+#pragma once
+
 #include <stdint.h>
 #include "esp_err.h"
 
 /** @brief The module of the core errors: 0, no module (module_id.h). */
 enum { MODULE_ID_CORE = 0 };
 
-#define ERR_CORE_MAP(X, M)                                                                                              \
+/** @brief The core tags as an X-macro map: rows X(M, name, code, severity, fields). */
+#define ERR_CORE_MAP(X, M)                                                                                            \
   X(M, ERR_POOL_EMPTY, 1,  ERR_SEV_LOW,      {}) /* no block for a new error */                                         \
   X(M, ERR_ESP_ERR,    2,  ERR_SEV_HIGH,     { esp_err_t code; }) /* ESP-IDF call failed */                             \
   X(M, ERR_RECORD_CUT, 3,  ERR_SEV_MEDIUM,   { uint16_t len; }) /* err_record_parse: cut short */                       \

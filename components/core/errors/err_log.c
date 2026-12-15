@@ -17,12 +17,18 @@
 #define TAG          __FILE_NAME__
 #define LOG_LINE_LEN CONFIG_ERRORS_LOG_LINE_LEN
 
+/** @brief Whether the chain lines are printed; set by err_log_enable, on at boot. */
 static volatile bool s_enabled = true;
 
-// The names of err_sev_e, by value.
+/** @brief The names of err_sev_e, by value. */
 static const char* const k_sev_names[] = {"NONE", "LOW", "MEDIUM", "HIGH", "CRITICAL"};
 
-// Appends to line at *pos, never past LOG_LINE_LEN; output is cut when it is full.
+/**
+ * @brief Appends formatted text to a log line, never past LOG_LINE_LEN; the output is cut when the line is full.
+ * @param[in,out] line The line buffer, LOG_LINE_LEN bytes.
+ * @param[in,out] pos  The line's used length; advanced by what was written.
+ * @param fmt          printf-style format, then its arguments.
+ */
 static void append(char* line, size_t* pos, const char* fmt, ...) {
   if (*pos >= LOG_LINE_LEN - 1) {
     return;
@@ -36,12 +42,21 @@ static void append(char* line, size_t* pos, const char* fmt, ...) {
   }
 }
 
-// The name of a severity, "?" past the known ones.
+/**
+ * @brief The name of a severity.
+ * @param sev The severity, err_sev_e.
+ * @return Its name from k_sev_names, "?" past the known ones.
+ */
 static const char* sev_name(uint8_t sev) {
   return sev < sizeof(k_sev_names) / sizeof(k_sev_names[0]) ? k_sev_names[sev] : "?";
 }
 
-// One node as one line: [index] NAME (MODULE.code) SEV, the payload, the call site.
+/**
+ * @brief Formats one node as one line: [index] NAME (MODULE.code) SEV, the payload, the call site.
+ * @param[out] line  The line buffer, LOG_LINE_LEN bytes.
+ * @param index      The node's place in the chain, from 0.
+ * @param e          The node, not NULL.
+ */
 static void format_node(char* line, uint32_t index, err_h e) {
   size_t pos = 0;
   const err_tag_info_t* info = err_tag_info(e->tag);

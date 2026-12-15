@@ -1,3 +1,7 @@
+/**
+ * @file vm_errors.h
+ * @brief The VM's error table (ERR_VM_MAP, module MODULE_ID_VM) and the cold-path builders of its errors.
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -11,6 +15,7 @@
  * `id` / `obj_id` / `parent_id` carry the failing object's ID (VM_OBJ_ID_DYN_BIT | slot for a heap object, VM_ID_NONE
  * for none); `block_idx` / `blk_id` a block's, `id` / `acc_id` of an accessor error the accessor's. */
 
+/** @brief The VM's error table (MODULE_ID_VM): one X row per error with its code, severity and payload fields. */
 #define ERR_VM_MAP(X, M)                                                                                                                                                                                \
   X(M, ERR_VM_ALLOC_EXHAUSTED,          1,  ERR_SEV_HIGH,     { uint32_t requested; uint32_t remaining; }) /* the program's arena is used up while loading */                                           \
   X(M, ERR_VM_ACC_UNKNOWN_ID,           2,  ERR_SEV_LOW,      { uint16_t id; })                                                                                                                         \
@@ -76,21 +81,95 @@ ERR_TAGS_DECLARE(MODULE_ID_VM, ERR_VM_MAP)
  * their failure path, so this header needs no layer of the VM. */
 
 /* Accessor layer */
+
+/** @brief Builds ERR_VM_ACC_DEPTH_EXCEEDED: an accessor's REF steps nest past CONFIG_VM_ACCESSOR_MAX_DEPTH.
+ * @param id Root object ID of the accessor.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_depth(uint16_t id);
+
+/** @brief Builds ERR_VM_ACC_UNKNOWN_ID: the accessor's root object is not loaded.
+ * @param id Root object ID that was not found.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_unknown_id(uint16_t id);
+
+/** @brief Builds ERR_VM_ACC_TYPE_MISMATCH (expected PTR): the element is not a PTR where a path or a cell needs one.
+ * @param id Root object ID of the accessor.
+ * @param pos Index of the step.
+ * @param actual Type found (vm_obj_t_e).
+ * @param obj_id ID of the object holding the element.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_expected_ptr(uint16_t id, uint8_t pos, uint8_t actual, uint16_t obj_id);
+
+/** @brief Builds ERR_VM_ACC_OOB: a step's index is past the end of its object.
+ * @param id Root object ID of the accessor.
+ * @param pos Index of the step.
+ * @param index Index the step asked for (saturated to 16 bits).
+ * @param obj_id ID of the object indexed.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_chain_oob(uint16_t id, uint8_t pos, uint32_t index, uint16_t obj_id);
+
+/** @brief Builds ERR_VM_ACC_NULL_OBJ: a PTR step leads to an unwired cell.
+ * @param id Root object ID of the accessor.
+ * @param pos Index of the step.
+ * @param parent_id ID of the object whose cell is empty.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_null_obj(uint16_t id, uint8_t pos, uint16_t parent_id);
+
+/** @brief Wraps `cause` (the error of an index read, a REF step) in ERR_VM_ACC_INDEX_FAILED.
+ * @param cause Error of the index read.
+ * @param id Root object ID of the accessor.
+ * @param pos Index of the step.
+ * @return The wrapping error handle, never NULL. */
 MUST_USE err_h vm_err_index_failed(err_h cause, uint16_t id, uint8_t pos);
+
+/** @brief Builds ERR_VM_ACC_NAME_NOT_FOUND: no child of the object has the name a step asks for.
+ * @param id Root object ID of the accessor.
+ * @param pos Index of the step.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_err_name_not_found(uint16_t id, uint8_t pos);
+
+/** @brief Builds ERR_VM_ACC_TYPE_MISMATCH for a payload whose type is not a scalar.
+ * @param owner_id ID of the object holding the payload.
+ * @param actual Type found (vm_obj_t_e).
+ * @param id Root ID of the accessor, or VM_ID_NONE when there is none.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_obj_not_scalar_err(uint16_t owner_id, uint8_t actual, uint16_t id);
 
 /* Object layer */
+
+/** @brief Builds ERR_NULL_PTR: an object handle is NULL.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_obj_null_obj_err(void);
+
+/** @brief Builds ERR_VM_OBJ_NOT_MUTABLE: the object cannot be written at run time.
+ * @param obj_id ID of the object.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_obj_not_mutable_err(uint16_t obj_id);
+
+/** @brief Builds ERR_VM_OBJ_OOB: an element index is past the end of the object.
+ * @param obj_id ID of the object.
+ * @param index Index asked for (saturated to 16 bits).
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_obj_oob_err(uint16_t obj_id, uint32_t index);
+
+/** @brief Builds ERR_VM_OBJ_NOT_PTR: the object is not a PTR, so it has no cells.
+ * @param obj_id ID of the object.
+ * @param actual Its type (vm_obj_t_e).
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_obj_not_ptr_err(uint16_t obj_id, uint8_t actual);
 
 /* Block layer */
+
+/** @brief Builds ERR_VM_BLK_PIN_MISSING: a pin of the block is missing.
+ * @param block_idx Index of the block.
+ * @param pin_id ID of the pin.
+ * @param is_out true for an output pin, false for an input pin.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_block_err_pin_missing(uint16_t block_idx, uint8_t pin_id, bool is_out);
+
+/** @brief Builds ERR_VM_BLK_PIN_UNLINKED: a pin of the block is not linked.
+ * @param block_idx Index of the block.
+ * @param pin_id ID of the pin.
+ * @param is_out true for an output pin, false for an input pin.
+ * @return The error handle, never NULL. */
 MUST_USE err_h vm_block_err_pin_unlinked(uint16_t block_idx, uint8_t pin_id, bool is_out);

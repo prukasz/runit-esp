@@ -1,15 +1,6 @@
-#pragma once
-
-#include "linker_set.h"  // SYS_DEVICE_TYPE_DEFINE: the set sys_device_types
-#include "sys_device.h"
-#include "sys_event.h"  // SYS_DEVICE_OWN_EVENTS
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
- * @brief What a driver needs to be a device (SYS_DEVICE.MD "A driver"): its type, its op table and the handler macros.
+ * @file sys_device_driver.h
+ * @brief What a driver needs to be a device (sys_device.md "A driver"): its type, its op table and the handler macros.
  * The registry allocates the driver's struct zeroed, calls create() with the device's ID, and keeps nothing of the
  * driver in it: the driver stores its own ID if it needs it. The calls other code makes are in sys_device.h.
  *
@@ -23,6 +14,16 @@ extern "C" {
  *   SYS_DEVICE_TYPE_DEFINE(PCA9685, pca9685_cfg_t, create, suspend, resume, k_ops)
  */
 
+#pragma once
+
+#include "linker_set.h"  // SYS_DEVICE_TYPE_DEFINE: the set sys_device_types
+#include "sys_device.h"
+#include "sys_event.h"  // SYS_DEVICE_OWN_EVENTS
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The struct a handler's ctx is: a driver names its own once, `#define SYS_DEVICE_CTX pca_t`, after the struct and
  * before the first handler. Every handler's body and the type's hooks then take it typed, so no body casts ctx. A
  * source that writes handlers and has not named it does not compile (SYS_DEVICE_CTX is not a type). */
@@ -31,6 +32,7 @@ extern "C" {
  * ERR_CMD_BAD_LEN) and runs the body that follows. The body sees `c` (the driver's struct, SYS_DEVICE_CTX*), `args`
  * (const args_t*) and `out`, and need not use any of them. `in` is the payload only: the registry strips the op. A
  * driver writes OP_DECLARE_READ / OP_DECLARE_WRITE. */
+/** @brief Writes the cmd_f `fn` of an op with payload type `args_t`; the body sees the driver's struct as `c`. */
 #define SYS_DEVICE__HANDLER(fn, args_t) CMD_HANDLER(fn, SYS_DEVICE_CTX, args_t)
 
 /* The handlers and op-table rows of op OP_NAME of the table with prefix P, a contract's or the device's own
@@ -42,17 +44,24 @@ extern "C" {
  * sees `args` (the head, the op's value_t, in place), `tail` and `tail_len`. The table says which of the two an op
  * takes, and the other one fails to compile:
  *   OP_DECLARE_WRITE_TAIL(CONTRACT_I2C, OP_RAW) { return raw_write(c, args->addr, args->reg, tail, tail_len); } */
+/** @brief Table row helper: the row's `.flags` taken from the op's flags P_FLAGS_<name> of table P. */
 #define SYS_DEVICE__ROW_FLAGS(P, name) .flags = P##_FLAGS_##name
+/** @brief Declares the read handler of op `name` of table P: its key type is P_key_<name>_t. */
 #define OP_DECLARE_READ(P, name)    SYS_DEVICE__HANDLER(P##_r_##name, P##_key_##name##_t)
+/** @brief Declares the write handler of op `name` of table P: its value type is P_value_<name>_t (no tail). */
 #define OP_DECLARE_WRITE(P, name)                                                                                  \
   _Static_assert((P##_FLAGS_##name & SYS_DEVICE_OP_TAIL) == 0, #P " " #name " has a tail: OP_DECLARE_WRITE_TAIL"); \
   SYS_DEVICE__HANDLER(P##_w_##name, P##_value_##name##_t)
+/** @brief Declares the write handler of op `name` of table P, an op with a tail: sees `args`, `tail`, `tail_len`. */
 #define OP_DECLARE_WRITE_TAIL(P, name)                                                                             \
   _Static_assert((P##_FLAGS_##name & SYS_DEVICE_OP_TAIL) != 0, #P " " #name " has no tail: OP_DECLARE_WRITE");     \
   CMD_HANDLER_TAIL(P##_w_##name, SYS_DEVICE_CTX, P##_value_##name##_t)
+/** @brief Table row of op `name` of table P with both sides (the read and write handlers, when declared). */
 #define OP_ENTRY(P, name)                                                                     \
   {.op = P##_##name, .read = P##_r_##name, .write = P##_w_##name, SYS_DEVICE__ROW_FLAGS(P, name)}
+/** @brief Table row of op `name` of table P with the read side only. */
 #define OP_ENTRY_R(P, name) {.op = P##_##name, .read = P##_r_##name, SYS_DEVICE__ROW_FLAGS(P, name)}
+/** @brief Table row of op `name` of table P with the write side only. */
 #define OP_ENTRY_W(P, name) {.op = P##_##name, .write = P##_w_##name, SYS_DEVICE__ROW_FLAGS(P, name)}
 
 /* A read handler answers with CMD_REPLY (cmd_table.h), its value from the table:
@@ -88,11 +97,11 @@ extern "C" {
  * the driver's struct as ctx and the side's args only.
  */
 typedef struct {
-  uint16_t op;
-  cmd_f read;
-  cmd_f write;
+  uint16_t op;   /**< The op number, SYS_DEVICE_OP(contract, n) */
+  cmd_f read;    /**< The read side's handler; NULL: the device has no read side for this op */
+  cmd_f write;   /**< The write side's handler; NULL: the device has no write side for this op */
   /* SYS_DEVICE_OP_*: a row gets them from its table (OP_ENTRY*), a contract's or the device's own. */
-  uint8_t flags;
+  uint8_t flags; /**< SYS_DEVICE_OP_* flags of the op */
 } sys_device_op_t;
 
 /**
@@ -100,8 +109,8 @@ typedef struct {
  * driver does not fill it: SYS_DEVICE_TYPE_DEFINE does, from the driver's typed hooks.
  */
 typedef struct {
-  uint16_t cfg_size;  // create struct, exactly (ERR_CMD_BAD_LEN otherwise)
-  uint16_t ctx_size;  // the driver's struct, allocated zeroed by the registry
+  uint16_t cfg_size;  /**< Size of the create struct, exactly (ERR_CMD_BAD_LEN otherwise) */
+  uint16_t ctx_size;  /**< Size of the driver's struct, allocated zeroed by the registry */
   /** Builds the device: checks the cfg, fills the struct, sets up the hardware. What it takes (a pin, a bus address, a
    *  subscription, a timer, a peripheral) is a resource of the device (sys_device_res_add; the take functions of the
    *  contracts add theirs). On a failure the registry releases the resources added so far and frees the struct. `id`
@@ -114,8 +123,8 @@ typedef struct {
   err_h (*suspend)(void* ctx);
   /** RESUME: back to work. Called only while suspended; the registry clears the flag when it succeeds. */
   err_h (*resume)(void* ctx);
-  const sys_device_op_t* ops;  // the type's own ops (RESET is one); never REMOVE / INFO / OPS / SUSPEND / RESUME
-  uint16_t op_count;
+  const sys_device_op_t* ops;  /**< The type's own ops (RESET is one); never REMOVE / INFO / OPS / SUSPEND / RESUME */
+  uint16_t op_count;           /**< Number of rows in `ops` */
   /** Optional: false for an op of the table this device can't run as wired (the DRV8962's POWER_MONITOR without its
    *  IPROPI pins): left out of OPS and answered ERR_DEV_UNKNOWN_OP. NULL: every op of the table. */
   bool (*has_op)(const void* ctx, uint16_t op);
@@ -127,8 +136,8 @@ typedef struct {
 /** @brief A type and its ID (CREATE, INFO) in the linker set `sys_device_types` (linker_set.h): SYS_DEVICE_TYPE_DEFINE
  *  adds one; the registry walks the set. */
 typedef struct {
-  uint16_t id;
-  const sys_device_type_t* type;
+  uint16_t id;                     /**< The type ID, as its driver declared it */
+  const sys_device_type_t* type;   /**< The type it names */
 } sys_device_type_entry_t;
 
 /**
@@ -146,6 +155,7 @@ typedef struct {
 
 /* The type of a driver's hooks: the registry's, with the driver's struct and create struct in place of void. A hook of
  * another signature fails to compile where SYS_DEVICE_TYPE_DEFINE binds it. */
+/** @brief Builds the registry's type of driver NAME: the typed hook wrappers, the sys_device_type_t, the set entry. */
 #define SYS_DEVICE__TYPE(NAME, cfg_t, create_fn, suspend_fn, resume_fn, k_ops, has_op_ptr)                    \
   _Static_assert(_Alignof(cfg_t) == 1, #cfg_t ": a create struct is packed (it is read where the frame is)"); \
   static err_h sys_device__create(uint8_t id, void* ctx, const void* cfg) {                                   \
@@ -241,17 +251,27 @@ uint8_t sys_device_gen(uint8_t id);
  * device under the same ID.
  */
 typedef struct {
-  uint8_t id;
-  uint8_t gen;
-  uint16_t op;
+  uint8_t id;    /**< Device ID */
+  uint8_t gen;   /**< The device's generation (sys_device_gen) */
+  uint16_t op;   /**< The own op to run */
 } sys_device_target_t;
 
 _Static_assert(sizeof(uintptr_t) >= sizeof(uint32_t), "sys_device_target_t packs into void*");
 
+/**
+ * @brief Packs a target into a `void*` for a timer or event callback (the layout is `[op u16][gen u8][id u8]`).
+ * @param[in] target The device, its generation and its op
+ * @return The packed target, to unpack with sys_device_target_unpack
+ */
 static inline void* sys_device_target_pack(sys_device_target_t target) {
   return (void*)(uintptr_t)(((uint32_t)target.op << 16) | ((uint32_t)target.gen << 8) | target.id);
 }
 
+/**
+ * @brief Unpacks a target packed by sys_device_target_pack.
+ * @param[in] ctx The packed `void*`
+ * @return The device, its generation and its op
+ */
 static inline sys_device_target_t sys_device_target_unpack(const void* ctx) {
   const uintptr_t packed = (uintptr_t)ctx;
   return (sys_device_target_t){
@@ -300,9 +320,9 @@ typedef err_h (*sys_device_res_f)(void* arg);
 
 /** @brief A resource of a device, in the driver's struct (zeroed: not added). Its fields are the registry's. */
 typedef struct sys_device_res_s {
-  struct sys_device_res_s* next;
-  sys_device_res_f release;  /**< NULL: not added */
-  void* arg;
+  struct sys_device_res_s* next;  /**< The next resource of the device, the last added first */
+  sys_device_res_f release;       /**< NULL: not added */
+  void* arg;                      /**< Passed to `release` */
 } sys_device_res_t;
 
 /**

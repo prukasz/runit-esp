@@ -1,3 +1,8 @@
+/**
+ * @file sys_data_provider_router.h
+ * @brief Router header for MODULE_ID_PROVIDER (0x2B): wire command header and router module declaration.
+ */
+
 #pragma once
 
 #include <stdint.h>

@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_screen_router.c
  * @brief Remote interface of sys_screen (router/sys_screen_router.h): maps SCREEN_OPERATIONS onto sys_screen_* and
  *        self-registers under MODULE_ID_SCREEN.
  */
@@ -27,6 +27,7 @@ ROUTER_WRITE(SCREEN, OP_SHOW)
 
 ROUTER_GETTER(SCREEN, OP_SHOWN, sys_screen_shown)
 
+/** @brief The ops this router serves: ROUTER_ENTRY_W write only, ROUTER_ENTRY_R read only */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(SCREEN, OP_ADD),
     ROUTER_ENTRY_W(SCREEN, OP_REMOVE),

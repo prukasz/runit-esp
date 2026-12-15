@@ -1,9 +1,9 @@
 /**
- * @file
- * @brief The objects' engine on LVGL 9.3: sys_screen_driver. A widget type is a row of k_widgets (how it is made, the
- *        properties of its own); the properties every object shares are set here once. Every object gets a callback
- *        on LV_EVENT_DELETE with its ID as the event's user data, which frees its slot. Called only under the render
- *        lock. Not tested on the host.
+ * @file sys_screen_lvgl.c
+ * @brief The objects' engine on LVGL 9.3: sys_screen_driver. A widget type is a row of k_widgets (how it is
+ *        made, the properties of its own); the properties every object shares are set here once. Every object
+ *        gets a callback on LV_EVENT_DELETE with its ID as the event's user data, which frees its slot. Called
+ *        only under the render lock. Not tested on the host.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,7 +27,7 @@ typedef struct {
     bool (*set)(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len);
 } widget_t;
 
-/** @brief The display's own blank screen, remembered before the first show: removing the active screen loads it */
+/** @brief The display's own blank screen, remembered before the first show: deleting the active screen loads it */
 static lv_obj_t *s_blank;
 
 _Static_assert(SYS_SCREEN_RADIUS_ROUND == LV_RADIUS_CIRCLE, "the round radius is LVGL's");
@@ -42,7 +42,11 @@ static const lv_font_t *const k_fonts[SYS_SCREEN_FONT_LAST + 1] = {
 
 /* ---- values ---------------------------------------------------------------------------------------------------- */
 
-/** @brief A little-endian i16 of a value (X, Y, WIDTH, HEIGHT, POINTS) */
+/**
+ * @brief A little-endian i16 of a value (X, Y, WIDTH, HEIGHT, POINTS, RADIUS, BORDER_WIDTH).
+ * @param[in] data At least 2 bytes
+ * @return The value
+ */
 static int16_t le16(const uint8_t *data)
 {
     int16_t v;
@@ -50,7 +54,11 @@ static int16_t le16(const uint8_t *data)
     return v;
 }
 
-/** @brief A little-endian i32 of a value (VALUE, a colour, a half of RANGE) */
+/**
+ * @brief A little-endian i32 of a value (VALUE, a colour, a half of RANGE).
+ * @param[in] data At least 4 bytes
+ * @return The value
+ */
 static int32_t le32(const uint8_t *data)
 {
     int32_t v;
@@ -80,8 +88,8 @@ typedef enum {
 } kind_e;
 
 /**
- * @brief Sets local style `prop` of `obj` at `sel`, only when it differs (LVGL refreshes the object on every set);
- * 0 bytes remove it, restoring the theme's or the inherited value.
+ * @brief Sets local style `prop` of `obj` at `sel`, only when it differs (LVGL refreshes the object on every
+ * set); 0 bytes remove it, restoring the theme's or the inherited value.
  * @param obj The LVGL object
  * @param prop LV_STYLE_*
  * @param sel Style selector (part)
@@ -145,7 +153,7 @@ static const shared_t k_shared[SYS_SCREEN_PROP_LAST + 1] = {
 
 /**
  * @brief A property every object takes the same way, by k_shared; a background colour also makes the background
- * opaque, and its reset transparent again.
+ * opaque, and its reset removes that opacity again.
  * @param obj The screen or the widget
  * @param prop sys_screen_prop_e, one of k_shared
  * @param data The value, little-endian
@@ -178,6 +186,11 @@ static lv_obj_t *plain_create(lv_obj_t *parent)
 
 /**
  * @brief A label's own: TEXT, skipped when unchanged; LVGL copies it, with its NUL.
+ * @param obj The label
+ * @param prop sys_screen_prop_e
+ * @param data The text's bytes
+ * @param len Their count
+ * @return true when the property is the label's own, else false
  */
 static bool label_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len)
 {
@@ -198,6 +211,11 @@ static bool label_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t
 
 /**
  * @brief A bar's own: VALUE without animation, RANGE, INDICATOR_COLOR (the filled part).
+ * @param obj The bar
+ * @param prop sys_screen_prop_e
+ * @param data The value, little-endian
+ * @param len Its bytes
+ * @return true when the property is the bar's own, else false
  */
 static bool bar_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len)
 {
@@ -233,6 +251,11 @@ static lv_obj_t *arc_create(lv_obj_t *parent)
 
 /**
  * @brief An arc's own: VALUE, RANGE, INDICATOR_COLOR (the filled arc), BG_COLOR (the track's arc, not a box).
+ * @param obj The arc
+ * @param prop sys_screen_prop_e
+ * @param data The value, little-endian
+ * @param len Its bytes
+ * @return true when the property is the arc's own, else false
  */
 static bool arc_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len)
 {
@@ -255,8 +278,13 @@ static bool arc_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t l
 }
 
 /**
- * @brief A LED's own: VALUE (the brightness, clamped to 0 .. 255, then by LVGL to its dimmest), INDICATOR_COLOR (its
- * light; empty: the theme's primary).
+ * @brief A LED's own: VALUE (the brightness, clamped to 0 .. 255, then by LVGL to its dimmest), INDICATOR_COLOR
+ * (its light; empty: the theme's primary).
+ * @param obj The LED
+ * @param prop sys_screen_prop_e
+ * @param data The value, little-endian
+ * @param len Its bytes
+ * @return true when the property is the LED's own, else false
  */
 static bool led_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len)
 {
@@ -291,8 +319,13 @@ static lv_obj_t *chart_create(lv_obj_t *parent)
 }
 
 /**
- * @brief A chart's own: VALUE (its next point), RANGE (of its height), POINTS, INDICATOR_COLOR (its line; empty: the
- * theme's primary).
+ * @brief A chart's own: VALUE (its next point), RANGE (the primary Y axis), POINTS, INDICATOR_COLOR (its line;
+ * empty: the theme's primary).
+ * @param obj The chart
+ * @param prop sys_screen_prop_e
+ * @param data The value, little-endian
+ * @param len Its bytes
+ * @return true when the property is the chart's own, else false
  */
 static bool chart_set(lv_obj_t *obj, uint8_t prop, const uint8_t *data, uint32_t len)
 {
@@ -348,8 +381,8 @@ static void on_blank_delete(lv_event_t *e)
 }
 
 /**
- * @brief sys_screen_driver_t.create: the LVGL object of a type, by k_widgets (a screen: an object with no parent),
- * tied to its ID by the callback of its deletion.
+ * @brief sys_screen_driver_t.create: the LVGL object of a type, by k_widgets (a screen: an object with no
+ * parent), tied to its ID by the callback of its deletion.
  * @param type sys_screen_type_e, checked already
  * @param parent The parent's object, NULL for a screen
  * @param id The object's ID
@@ -365,8 +398,8 @@ static void *drv_create(uint8_t type, void *parent, uint8_t id)
 }
 
 /**
- * @brief sys_screen_driver_t.destroy: switches back to the display's blank screen when deleting the active screen,
- * then deletes the object and its children, each with its LV_EVENT_DELETE.
+ * @brief sys_screen_driver_t.destroy: switches back to the display's blank screen when deleting the active
+ * screen, then deletes the object and its children, each with its LV_EVENT_DELETE.
  * @param obj The object
  */
 static void drv_destroy(void *obj)
@@ -378,9 +411,9 @@ static void drv_destroy(void *obj)
 }
 
 /**
- * @brief sys_screen_driver_t.set: the property by the object's type (its own, else a shared one); a colour or the font
- * is a local style of the object (len 0 removes it to restore the engine's default or inherited value); the value is
- * checked already.
+ * @brief sys_screen_driver_t.set: the property by the object's type (its own, else a shared one); a colour or
+ * the font is a local style of the object (len 0 removes it to restore the engine's default or inherited
+ * value); the value is checked already.
  * @param obj The screen or the widget
  * @param type sys_screen_type_e
  * @param prop sys_screen_prop_e
@@ -397,7 +430,8 @@ static void drv_set(void *obj, uint8_t type, uint8_t prop, const void *data, uin
 }
 
 /**
- * @brief sys_screen_driver_t.show: loads the screen on the display, remembering the display's initial blank screen.
+ * @brief sys_screen_driver_t.show: loads the screen on the display, remembering the display's initial blank
+ * screen.
  * @param obj The screen
  */
 static void drv_show(void *obj)

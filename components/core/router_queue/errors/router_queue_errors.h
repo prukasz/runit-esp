@@ -1,3 +1,8 @@
+/**
+ * @file router_queue_errors.h
+ * @brief The errors of the router queue (module MODULE_ID_ROUTER_QUEUE).
+ */
+
 #pragma once
 
 #include "errors.h"
@@ -8,7 +13,8 @@
  * of this board that ended without its answer. A call's port is a port's name (data_matrix.h).
  * ------------------------------------------------------------------------- */
 
-#define ERR_ROUTER_QUEUE_MAP(X, M)                                                                                                      \
+/** @brief The router queue's error table as an X-macro map: rows X(M, name, code, severity, fields). */
+#define ERR_ROUTER_QUEUE_MAP(X, M)                                                                                                    \
   X(M, ERR_ROUTER_QUEUE_FULL,   1, ERR_SEV_MEDIUM, { uint8_t src; uint8_t urgent; }) /* command not queued */                           \
   X(M, ERR_ROUTER_FRAME_LEN,    2, ERR_SEV_MEDIUM, { uint8_t src; uint16_t len; uint16_t max; }) /* request too short or too long */    \
   X(M, ERR_ROUTER_NO_PORT,      3, ERR_SEV_MEDIUM, { uint16_t port; }) /* a call to a port that is not registered */                  \

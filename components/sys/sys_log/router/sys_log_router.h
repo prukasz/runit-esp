@@ -1,3 +1,7 @@
+/**
+ * @file sys_log_router.h
+ * @brief The log module's router: the wire ops of the log options (CONFIG) and of the error history (ERRORS).
+ */
 #pragma once
 
 #include "router_table.h"
@@ -7,10 +11,13 @@
 extern "C" {
 #endif
 
-/* Ops under root key MODULE_ID_LOG = 0x29 (SYS_LOG.MD "Remote"), packed, little-endian; contract_log.json names
- * them. Never renumber; 0x02 is unused: never assign it. The router registers itself (ROUTER_MODULE_REGISTER). */
+/* Ops under root key MODULE_ID_LOG = 0x29 (sys_log.md), packed, little-endian; contract_log.json names
+ * them. Never renumber an op. The router registers itself (ROUTER_MODULE_REGISTER). */
 
-/** @brief CONFIG args and answer. Stored record SYS_ACTIONS_ID_LOG holds [MODULE_ID_LOG][CMD_DIR_WRITE][OP_CONFIG][sys_log_cfg_t]. */
+/**
+ * @brief CONFIG args and answer. Stored record SYS_ACTIONS_ID_LOG holds
+ * [MODULE_ID_LOG][CMD_DIR_WRITE][OP_CONFIG][sys_log_cfg_t].
+ */
 typedef struct __attribute__((packed)) sys_log_cfg {
   uint8_t level;          /**< Log level (0=None, 1=Error, 2=Warn, 3=Info, 4=Debug, 5=Verbose) */
   uint8_t mirror_serial;  /**< 1 = mirror to console UART, 0 = disabled */

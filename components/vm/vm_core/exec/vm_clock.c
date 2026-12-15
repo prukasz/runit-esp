@@ -1,21 +1,29 @@
+/**
+ * @file vm_clock.c
+ * @brief Program clock implementation (vm_clock.h): maintains latched program time across holds, stepping and
+ * slow-motion scaling.
+ */
+
 #include "vm_clock.h"
 #include "vm_errors.h"
 
 
+/** @brief Latched program time (ms) read by timing blocks during the active pass. */
 uint64_t g_vm_pass_ms;
 
+/** @brief Program clock accumulators and hold tracking (reset per loaded program). */
 static struct {
-  uint64_t held_us;        // total time spent holding, subtracted from the real clock
-  uint64_t hold_since_us;  // start of the hold in progress, 0 = not holding
-  uint64_t prog_us;        // program time
-  uint64_t run_prev_us;    // running real time (clock - held) at the previous pass
-  bool prog_clock_on;      // false until the first pass after a reset
+  uint64_t held_us;        /**< Total time spent holding, subtracted from the real clock */
+  uint64_t hold_since_us;  /**< Start of the hold in progress, 0 = not holding */
+  uint64_t prog_us;        /**< Accumulated program time in microseconds */
+  uint64_t run_prev_us;    /**< Running real time (clock - held) at the previous pass */
+  bool prog_clock_on;      /**< false until the first pass after a reset */
 } s_clock;
 
-/* The slow-motion settings start non-zero, so they stay out of s_clock (which stays in .bss). */
+/** @brief Slow-motion and step presets (non-zero defaults, kept out of .bss s_clock). */
 static struct {
-  volatile uint16_t slowdown;  // slow-motion factor, 1 = normal
-  volatile uint16_t step_ms;   // program time a stepped pass adds
+  volatile uint16_t slowdown;  /**< Slow-motion factor, 1 = normal */
+  volatile uint16_t step_ms;   /**< Program time a stepped pass adds (ms) */
 } s_clock_preset = {.slowdown = 1, .step_ms = VM_CLOCK_PASS_MS};
 
 void vm_clock_reset(void) {

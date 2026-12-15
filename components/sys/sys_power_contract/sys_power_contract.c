@@ -1,3 +1,8 @@
+/**
+ * @file sys_power_contract.c
+ * @brief The power contracts' shared code: the USB-PD options read (sys_power_usb_pd_list_options). The error map is
+ * defined here for the module.
+ */
 #include <string.h>
 
 #include "sys_power_monitor_contract.h"

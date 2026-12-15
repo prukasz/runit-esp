@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_remote_id.h
+ * @brief The remote devices module's number (MODULE_ID_REMOTE, 0x31).
+ */
+
 #pragma once
 
 #include "module_id.h"

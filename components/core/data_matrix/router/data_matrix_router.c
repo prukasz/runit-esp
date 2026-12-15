@@ -25,6 +25,7 @@ ROUTER_READ(DATA_MATRIX, OP_LIST) {
   return NULL;
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(DATA_MATRIX, OP_CONNECT),
     ROUTER_ENTRY_W(DATA_MATRIX, OP_DISCONNECT),

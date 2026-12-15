@@ -1,3 +1,8 @@
+/**
+ * @file vm_override.c
+ * @brief Runtime variable override queue implementation (vm_override.h): validates, queues and applies live edits.
+ */
+
 #include "vm_override.h"
 #include <string.h>
 #include "esp_log.h"
@@ -9,11 +14,21 @@
 #include "vm_store.h"
 
 
+/** @brief Log tag for runtime overrides. */
 static const char* TAG = "vm_override";
 
-// Static ring buffer initialized at startup via constructor macro
+/** @brief Static ringbuffer initialized at startup via constructor macro. */
 U_RINGBUFFER_DEFINE(s_override_rb, CONFIG_VM_OVERRIDE_BUF_SIZE, RINGBUF_TYPE_NOSPLIT);
 
+/**
+ * @brief Validates that object `id` exists, is not a pointer, is user-writable and covers `[start_idx, len]`.
+ * @param[in]  id        Target object ID.
+ * @param[in]  start_idx Starting element index.
+ * @param[in]  len       Byte length to write.
+ * @param[out] out_obj   Optional resolved object handle.
+ * @param[out] out_width Optional element width in bytes.
+ * @return NULL when valid, or validation error.
+ */
 static MUST_USE err_h validate_override_target(uint16_t id, uint16_t start_idx, uint16_t len,
                                       vm_obj_h* out_obj, uint8_t* out_width) {
   vm_obj_h obj = vm_obj_get_by_id(id);
@@ -33,10 +48,21 @@ static MUST_USE err_h validate_override_target(uint16_t id, uint16_t start_idx, 
   return NULL;
 }
 
+/**
+ * @brief Saturates a `size_t` value to `UINT16_MAX` for error payload fields.
+ * @param[in] size Input size.
+ * @return Clamped 16-bit size.
+ */
 static uint16_t size_u16_sat(size_t size) {
   return (uint16_t)(size > UINT16_MAX ? UINT16_MAX : size);
 }
 
+/**
+ * @brief Reports a malformed queued override record.
+ * @param[in] id           Object ID from record (or VM_ID_NONE).
+ * @param[in] declared_len Declared payload length.
+ * @param[in] item_size    Actual ringbuffer item size.
+ */
 static void report_bad_record(uint16_t id, uint16_t declared_len, size_t item_size) {
   err_report(ERR_NEW(ERR_VM_OVERRIDE_BAD_RECORD, .obj_id = id, .declared_len = declared_len,
               .item_size = size_u16_sat(item_size)));

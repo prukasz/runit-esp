@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_manager_errors.h
+ * @brief The power manager's error map (ERR_SYS_POWER_MANAGER_MAP, module MODULE_ID_PWRM).
+ */
 #pragma once
 
 #include "errors.h"

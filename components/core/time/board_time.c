@@ -1,3 +1,9 @@
+/**
+ * @file board_time.c
+ * @brief The board's clock (board_time.h) on ESP-IDF: gettimeofday and settimeofday, esp_timer for the uptime, the ROM's
+ * busy-wait for the microseconds.
+ */
+
 #include "board_time.h"
 
 #include <sys/time.h>

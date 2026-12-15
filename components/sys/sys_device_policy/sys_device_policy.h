@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_policy.h
+ * @brief Per-device fault response policy (sys_device_policy.md): filters reported error chains by device importance
+ * and dispatches configured safe-state, device, or stored-action responses.
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -33,7 +39,8 @@ typedef enum {
   SYS_DEVICE_IMPORTANCE_CRITICAL = 4,  //@alias Critical @description Low, medium, high and critical
 } sys_device_importance_e;
 
-#define SYS_DEVICE_ERR_LEVELS 4u  // one action per severity LOW, MEDIUM, HIGH, CRITICAL
+/** @brief Number of severity levels in sys_device_error_policy_t::actions (LOW, MEDIUM, HIGH, CRITICAL). */
+#define SYS_DEVICE_ERR_LEVELS 4u
 
 /** @brief A device's error policy: what the POLICY command writes and answers. */
 typedef struct __attribute__((packed)) {

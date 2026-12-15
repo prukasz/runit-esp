@@ -1,6 +1,9 @@
-#pragma once
+/**
+ * @file sys_watch_internal.h
+ * @brief Seam between sys_watch.c, sys_watch_client.c and router/. Not on the component's public include path.
+ */
 
-/* Between sys_watch.c, sys_watch_client.c and router/. Not on the component's public include path. */
+#pragma once
 
 #include "data_matrix.h"
 #include "kconfig/sys_watch.h"
@@ -13,11 +16,13 @@ extern "C" {
 /** @brief An entry's head after the packet's header: [owner][id][status], then the read's answer or error record. */
 #define SYS_WATCH_ENTRY_HEAD 3u
 
-/** @brief A callback's ctx of a slot (a watch, a cached read): its index and its `gen`, so a callback from before the
- * slot was taken again is dropped. */
+/**
+ * @brief A callback's ctx of a slot (a watch, a cached read): its index and its `gen`, so a callback from before the
+ * slot was taken again is dropped.
+ */
 #define SYS_WATCH_CTX(slot, gen) ((void*)((uintptr_t)(slot) | ((uintptr_t)(gen) << 8)))
-#define SYS_WATCH_CTX_SLOT(ctx)  ((uint8_t)(uintptr_t)(ctx))
-#define SYS_WATCH_CTX_GEN(ctx)   ((uint8_t)((uintptr_t)(ctx) >> 8))
+#define SYS_WATCH_CTX_SLOT(ctx)  ((uint8_t)(uintptr_t)(ctx))  /**< Extracts slot index from callback ctx */
+#define SYS_WATCH_CTX_GEN(ctx)   ((uint8_t)((uintptr_t)(ctx) >> 8))  /**< Extracts generation from callback ctx */
 
 /**
  * @brief Adds the watch `(owner, head->id)`, or replaces it: what the one before had under way is dropped.
@@ -28,10 +33,19 @@ extern "C" {
  */
 MUST_USE err_h sys_watch_add(const sys_watch_head_t* head, cmd_in_t read, uint8_t owner);
 
-/** @brief Removes the watch `(owner, id)`. @return NULL; ERR_WATCH_NOT_FOUND. */
+/**
+ * @brief Removes the watch `(owner, id)`.
+ * @param[in] owner Peer that owns the watch.
+ * @param[in] id    Owner's watch ID.
+ * @return NULL, or ERR_WATCH_NOT_FOUND.
+ */
 MUST_USE err_h sys_watch_remove(uint8_t owner, uint8_t id);
 
-/** @brief Copies every watch out as LIST sends it; returns how many. */
+/**
+ * @brief Copies every watch out as LIST sends it.
+ * @param[out] out Destination array of CONFIG_SYS_WATCH_MAX entries.
+ * @return Number of watches written.
+ */
 uint8_t sys_watch_list(sys_watch_info_t out[CONFIG_SYS_WATCH_MAX]);
 
 /** @brief WATCH, DATA_MATRIX_PORT(MODULE, MODULE_ID_WATCH): the entries out to its links (sys_watch.c), and in from

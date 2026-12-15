@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble_router.c
+ * @brief The BLE router handlers: exposes STATUS, LIST, SCAN and SCAN_RESULTS over sys_ble_internal.h.
+ */
+
 #include "sys_ble_router.h"
 
 #include "sys_ble_internal.h"
@@ -16,6 +21,7 @@ ROUTER_READ(BLE, OP_SCAN_RESULTS) {
   return sys_ble_scan_read(out);
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_R(BLE, OP_STATUS),
     ROUTER_ENTRY_R(BLE, OP_LIST),

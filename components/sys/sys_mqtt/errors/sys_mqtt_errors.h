@@ -1,8 +1,3 @@
-#pragma once
-
-#include "errors.h"
-#include "sys_mqtt_id.h"
-
 /**
  * @file sys_mqtt_errors.h
  * @brief Error definitions for the MQTT subsystem (MODULE_ID_MQTT).
@@ -12,6 +7,16 @@
  * duplicate ID checks, and logger metadata.
  */
 
+#pragma once
+
+#include "errors.h"
+#include "sys_mqtt_id.h"
+
+/**
+ * @brief The MQTT subsystem's error map: one X-Macro row per error (tag, ID, severity, payload).
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_MQTT_MAP(X, M)                                                                                        \
   X(M, ERR_MQTT_BAD_ARG,        1,  ERR_SEV_HIGH,   {}) /* NULL pointer, invalid topic, or illegal parameter */       \
   X(M, ERR_MQTT_NOT_CONNECTED,  2,  ERR_SEV_HIGH,   {}) /* operation requested while client is not CONNECTED */       \
@@ -22,10 +27,10 @@
   X(M, ERR_MQTT_PROTOCOL,       7,  ERR_SEV_HIGH,   { uint8_t packet_type; }) /* malformed packet or bad length */    \
   X(M, ERR_MQTT_TRANSPORT,      8,  ERR_SEV_HIGH,   { int32_t code; }) /* send or receive failed (-errno) */          \
   X(M, ERR_MQTT_MUTEX_TIMEOUT,  9,  ERR_SEV_HIGH,   { uint32_t wait_ms; }) /* failed to acquire TX mutex */           \
-  X(M, ERR_MQTT_NO_MEM,         10, ERR_SEV_HIGH,   {}) /* failed to create FreeRTOS mutex or ringbuffer */           \
+  X(M, ERR_MQTT_NO_MEM,         10, ERR_SEV_HIGH,   {}) /* failed to create a FreeRTOS mutex, ringbuffer or task */   \
   X(M, ERR_MQTT_PROVIDER_FULL,  11, ERR_SEV_MEDIUM, { uint8_t count; }) /* all provider slots are taken */            \
   X(M, ERR_MQTT_TOPIC_TOO_LONG, 13, ERR_SEV_MEDIUM, { uint16_t len; uint16_t max_len; })                              \
   X(M, ERR_MQTT_BAD_TOPIC,      14, ERR_SEV_MEDIUM, {}) /* a wildcard where the topic cannot have one */              \
-  X(M, ERR_MQTT_RX_TOO_LONG,    15, ERR_SEV_MEDIUM, { uint32_t len; uint32_t max_len; }) /* packet in skipped */
+  X(M, ERR_MQTT_RX_TOO_LONG,    15, ERR_SEV_MEDIUM, { uint32_t len; uint32_t max_len; }) /* a packet longer than the RX buffer: reported, then skipped */
 
 ERR_TAGS_DECLARE(MODULE_ID_MQTT, ERR_SYS_MQTT_MAP)

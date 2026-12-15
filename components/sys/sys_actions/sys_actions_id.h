@@ -1,3 +1,8 @@
+/**
+ * @file sys_actions_id.h
+ * @brief The module ID of stored actions and records (MODULE_ID_ACTIONS), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

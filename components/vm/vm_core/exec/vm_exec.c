@@ -1,3 +1,9 @@
+/**
+ * @file vm_exec.c
+ * @brief VM execution supervisor (vm_exec.h): schedules periodic/stepped passes, enforces program barriers, monitors
+ * per-block watchdog stalls and coordinates state transitions.
+ */
+
 #include "vm_exec.h"
 #include "kconfig/vm_core.h"
 #include "esp_log.h"
@@ -14,59 +20,71 @@
 #include "vm_store.h"
 
 
+/** @brief Log tag for VM supervisor diagnostics. */
 static const char* TAG = "vm_exec";
 
 /* The task runs on core CONFIG_VM_EXEC_TASK_CORE so a tight pass cannot starve BLE on core 0.
    Priority sits above the idle task and below the drivers and the BLE host --
    a late pass is a late pass, a late radio is a dropped connection. */
 
+/** @brief Supervisor task handle and static stack. */
 U_TASK_DEFINE(vm_exec_task_h, 6144);
 
+/** @brief Supervisor runtime state, barriers, cancellation and latched fault status. */
 static struct {
-  volatile vm_run_mode_e mode;
-  uint8_t span_depth;
-  vm_block_h current_block;
-  vm_span_t child_bounds;
-  bool program_locked;
-  volatile bool pass_active;
-  volatile bool cancel;
-  bool stop_requested;
-  TaskHandle_t pass_task;
-  vm_exec_fault_status_t fault;
-  bool waiting;
-  vm_run_mode_e resume;
-  volatile bool save_req;     // the retained values to be saved once no pass runs (vm_exec_request_retain_save)
-  volatile uint8_t cause;     // vm_event_cause_e of the last mode change asked for (STATE's cause)
-  vm_run_mode_e published;    // the mode the last STATE told (VM task only)
+  volatile vm_run_mode_e mode;  /**< Active run mode */
+  uint8_t span_depth;           /**< Current nested vm_exec_run_range() depth */
+  vm_block_h current_block;     /**< Block currently executing on the pass */
+  vm_span_t child_bounds;       /**< Allowed child span bounds for current_block */
+  bool program_locked;          /**< True while loader/reset holds the program barrier */
+  volatile bool pass_active;    /**< True while a pass is in flight */
+  volatile bool cancel;         /**< Cancellation flag checked at block boundaries */
+  bool stop_requested;          /**< Pending stop deferred until pass/lock release */
+  TaskHandle_t pass_task;       /**< Task currently executing vm_exec_pass() */
+  vm_exec_fault_status_t fault; /**< Latched critical fault snapshot */
+  bool waiting;                 /**< True while blocked inside block_gate() */
+  vm_run_mode_e resume;         /**< Mode restored by VM_EXEC_RESUME */
+  volatile bool save_req;       /**< Pending retentive save requested for safe state */
+  volatile uint8_t cause;       /**< vm_event_cause_e of the last mode change asked for (STATE's cause) */
+  vm_run_mode_e published;      /**< Last VM_EV_STATE mode published (VM task only) */
 } s_exec;
 
-/* Starts non-zero, so it stays out of s_exec (which stays in .bss). */
+/** @brief Non-zero initial supervisor presets (kept out of .bss s_exec). */
 static struct {
-  uint16_t next_block;
-  vm_run_mode_e selected;
-  volatile uint16_t wd_quiet;  // set by the watchdog sampler, cleared by the pass
+  uint16_t next_block;          /**< Next block index while paused in block_gate(), or UINT16_MAX */
+  vm_run_mode_e selected;       /**< Operator-selected run mode (RUNNING, SCAN, BLOCK) */
+  volatile uint16_t wd_quiet;   /**< Block index silenced after a watchdog report, or VM_ID_NONE */
 } s_exec_preset = {.next_block = UINT16_MAX, .selected = VM_RUN_RUNNING, .wd_quiet = VM_ID_NONE};
 
+/** @brief Spinlock guarding s_exec mode, barrier and pass state. */
 static portMUX_TYPE s_program_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// A mode in which no pass starts by itself: paused, or waiting for the operator's next step.
+/**
+ * @brief Checks whether `mode` waits for operator stepping rather than running passes automatically.
+ * @param[in] mode Run mode to check.
+ * @return true for FROZEN, SCAN or BLOCK.
+ */
 static inline bool mode_waits(vm_run_mode_e mode) {
   return mode == VM_RUN_FROZEN || mode == VM_RUN_SCAN || mode == VM_RUN_BLOCK;
 }
 
-// The stop takes effect: STOPPED, the request and the cancel it raised are done with.
+/** @brief Enters VM_RUN_STOPPED and clears stop/cancel flags (caller holds s_program_mux). */
 static void enter_stopped_locked(void) {
   s_exec.mode = VM_RUN_STOPPED;
   s_exec.stop_requested = false;
   s_exec.cancel = false;
 }
 
-// A start command: the mode the operator chose, a stop still pending is dropped.
+/**
+ * @brief Applies an operator start mode and clears pending stop/cancel flags (caller holds s_program_mux).
+ * @param[in] mode Target run mode.
+ */
 static void select_mode_locked(vm_run_mode_e mode) {
   s_exec.stop_requested = s_exec.cancel = false;
   s_exec_preset.selected = s_exec.mode = mode;
 }
 
+/** @brief Requests an immediate cancellation and enters STOPPED directly if quiescent (caller holds s_program_mux). */
 static void request_stop_locked(void) {
   s_exec.stop_requested = true;
   s_exec.cancel = true;
@@ -77,6 +95,10 @@ static void request_stop_locked(void) {
   }
 }
 
+/**
+ * @brief Checks whether the calling task is currently inside vm_exec_pass().
+ * @return true if this task owns the active pass.
+ */
 static bool caller_owns_active_pass(void) {
   TaskHandle_t caller = xTaskGetCurrentTaskHandle();
   portENTER_CRITICAL(&s_program_mux);
@@ -85,6 +107,7 @@ static bool caller_owns_active_pass(void) {
   return owns;
 }
 
+/** @brief Spins/sleeps until no pass is active and no task is waiting in block_gate(). */
 static void wait_for_quiescence(void) {
   for (;;) {
     portENTER_CRITICAL(&s_program_mux);
@@ -124,7 +147,7 @@ err_h vm_exec_program_lock(vm_run_mode_e* out_previous) {
   return NULL;
 }
 
-/* Wakes the supervisor from its wait for the next pass: a new mode is seen at once, not at the end of the period. */
+/** @brief Wakes the supervisor from its wait for the next pass so a new mode takes effect immediately. */
 static void wake_supervisor(void) {
   if (vm_exec_task_h != NULL) xTaskNotifyGive(vm_exec_task_h);
 }
@@ -142,27 +165,40 @@ void vm_exec_program_unlock(vm_run_mode_e mode) {
   wake_supervisor();
 }
 
-/* Block watchdog: published (seq << 16) | block_id sampled periodically by a board timer (the timers' task). A block reported
-   hung stays quiet (s_exec_preset.wd_quiet) until one of its calls finishes within the period, or the program starts again:
-   a block slow on every pass is one report, not one per pass. */
+/**
+ * @brief Block watchdog state: `(seq << 16) | block_id` sampled periodically by a board timer.
+ *
+ * A block reported hung stays silenced (`s_exec_preset.wd_quiet`) until one of its calls finishes within the period or
+ * the program starts again, preventing repeated reports on every pass.
+ */
 static struct {
-  volatile uint32_t word;  // (seq << 16) | block index; 0 = idle
-  uint16_t seq;
-  board_timer_t timer;
-  uint32_t last;
-  bool reported;        // sampler-owned
-  volatile bool rearm;  // a start asked for it: the pass clears the episodes (vm_block_report_error)
+  volatile uint32_t word;  /**< `(seq << 16) | block_index`; 0 = idle */
+  uint16_t seq;            /**< Wrapping sequence counter (never 0) */
+  board_timer_t timer;     /**< Periodic watchdog sampling timer */
+  uint32_t last;           /**< Previously sampled `word` */
+  bool reported;           /**< Sampler-owned flag preventing duplicate reports for one stall */
+  volatile bool rearm;     /**< Set on start command so the next pass clears per-block reported flags */
 } s_wd;
 
+/**
+ * @brief Publishes a fresh watchdog token when entering block `blk_id`.
+ * @param[in] blk_id Block index about to execute.
+ */
 static __always_inline void wd_enter(uint16_t blk_id) {
   if (++s_wd.seq == 0) ++s_wd.seq;  // block 0 must never publish the idle sentinel
   s_wd.word = ((uint32_t)s_wd.seq << 16) | blk_id;
 }
 
+/** @brief Clears the watchdog token upon leaving a block or pausing. */
 static __always_inline void wd_leave(void) {
   s_wd.word = 0;
 }
 
+/**
+ * @brief Watchdog sampler callback (timers task): reports ERR_VM_EXEC_BLOCK_HUNG and VM_EV_HUNG if the same token
+ * persists across two consecutive ticks.
+ * @param[in] arg Unused.
+ */
 static void wd_sample(void* arg) {
   (void)arg;
   uint32_t cur = s_wd.word;
@@ -186,7 +222,7 @@ void vm_exec_report(err_h chain) {
   if (timed) wd_enter((uint16_t)timed);
 }
 
-// Start of a pass after a start command: every block reports its next failure, and a quiet block its next stall.
+/** @brief Clears per-block reported flags and watchdog quiet state at the start of a pass after a start command. */
 static void rearm(void) {
   s_wd.rearm = false;
   s_exec_preset.wd_quiet = VM_ID_NONE;
@@ -196,7 +232,9 @@ static void rearm(void) {
   }
 }
 
-static vm_exec_hooks_t s_hooks[VM_EXEC_HOOKS_MAX];  // added at the start, read by the VM task and the loader
+/** @brief Registered sample/reset hook pairs (added at startup, invoked on pass end and program reset). */
+static vm_exec_hooks_t s_hooks[VM_EXEC_HOOKS_MAX];
+/** @brief Number of registered hook entries in s_hooks. */
 static uint32_t s_hooks_n;
 
 err_h vm_exec_add_hooks(vm_exec_hooks_t hooks) {
@@ -211,7 +249,7 @@ void vm_exec_hooks_reset(void) {
   }
 }
 
-// The window of the writes closes first, so every hook (and the retained values after them) reads the same changes.
+/** @brief Closes the object-change pass window first, then invokes every module's `sample` hook. */
 static void sample(void) {
   vm_obj_pass_close();
   for (uint32_t i = 0u; i < s_hooks_n; i++) {
@@ -228,7 +266,7 @@ err_h vm_exec_request_action(uint32_t id) {
    The pass
    ========================================================================== */
 
-/* Overflow reporting stays outside block dispatch. */
+/** @brief Reports any pending event-queue overflow once per drop streak outside block dispatch. */
 static void report_event_overflow(void) {
   err_h e = vm_event_take_overflow();
   if (unlikely(e != NULL)) err_report(e);
@@ -238,8 +276,12 @@ bool vm_exec_cancelled(void) {
   return s_exec.cancel;
 }
 
-/* Keep the C stack, including FOR iterators, while waiting. A parent watchdog
-   must be idle here too: waiting for the operator is not a hung block. */
+/**
+ * @brief Pauses execution at block `id` when frozen or single-stepping, preserving the C stack (including FOR
+ * iterators) and excluding operator wait time from both the watchdog and the program clock.
+ * @param[in] id Block index about to execute.
+ * @return true to execute block `id`, false if cancelled.
+ */
 static bool block_gate(uint16_t id) {
   // Fast path: in normal continuous run or single-pass step, do not acquire spinlock
   if (likely((s_exec.mode == VM_RUN_RUNNING || s_exec.mode == VM_RUN_STEP) && !s_exec.cancel)) {
@@ -272,7 +314,11 @@ static bool block_gate(uint16_t id) {
   return run;
 }
 
-// Dispatch block function and enforce cfg.on_error
+/**
+ * @brief Dispatches block `b` via `fn`, updates profiling stats and enforces `b->cfg.on_error`.
+ * @param[in,out] b  Block handle.
+ * @param[in]     fn Block run function.
+ */
 static void run_block(vm_block_h b, vm_block_fn fn) {
   // per-call bits only; VM_BLK_RT_SPAN_BAD and anything sticky survives
   b->cfg.rt &= (uint8_t)~VM_BLK_RT_PER_CALL;
@@ -426,8 +472,9 @@ void vm_exec_pass(void) {
    The task
    ========================================================================== */
 
-/* The retained values as they are now, on the VM task between passes: under the program lock, so neither a pass nor a
-   load touches the objects while they are captured. */
+/**
+ * @brief Captures retained values under the program barrier on the VM task (requested for safe state).
+ */
 static void save_retained(void) {
   s_exec.save_req = false;
   vm_run_mode_e previous;
@@ -440,8 +487,11 @@ static void save_retained(void) {
   vm_exec_program_unlock(previous);
 }
 
-/* STATE when the mode seen from outside differs from the one told last: a STEP is SCAN, a BLOCK_STEP is BLOCK. The
-   cause is the one the last change noted (vm_exec_note_cause), back to COMMAND once told. */
+/**
+ * @brief Publishes VM_EV_STATE when the externally visible mode changes (STEP -> SCAN, BLOCK_STEP -> BLOCK), consuming
+ * `s_exec.cause`.
+ * @param[in] mode Current supervisor mode.
+ */
 static void publish_state(vm_run_mode_e mode) {
   if (mode == VM_RUN_STEP) mode = VM_RUN_SCAN;
   if (mode == VM_RUN_BLOCK_STEP) mode = VM_RUN_BLOCK;
@@ -452,10 +502,11 @@ static void publish_state(vm_run_mode_e mode) {
   err_report(SYS_EVENT_PUBLISH_DEFER(VM_EV_STATE, 0, (uint16_t)mode, .cause = cause));
 }
 
-/* In the normal mode a pass starts every VM_CLOCK_PASS_MS (x the slow-motion factor), counted from the start of the one
-   before; one that overran its period is followed by the next after a tick, so the idle task and the drivers on this
-   core still run, and the passes it missed are not run to catch up. A stepped pass is followed by a tick only. Every
-   wait ends early when the mode changes (wake_supervisor): a command is seen at once, not at the end of the period. */
+/**
+ * @brief VM supervisor task loop: paces periodic passes at `VM_CLOCK_PASS_MS * slowdown`, yields on overrun, handles
+ * stepped modes and wakes immediately on mode changes.
+ * @param[in] arg Unused.
+ */
 static void vm_exec_task(void* arg) {
   (void)arg;
   for (;;) {

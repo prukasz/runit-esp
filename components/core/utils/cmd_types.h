@@ -1,5 +1,3 @@
-#pragma once
-
 /**
  * @file cmd_types.h
  * @brief The types of a command that every layer names: a command as it came in (cmd_req_t: the errors component's
@@ -9,14 +7,18 @@
  * cmd_f, cmd_reply); a command's flags are the router queue's (router_queue.h: ROUTER_FLAG_*).
  */
 
+#pragma once
+
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* How a frame or a packet is sent (0: the normal queue, waiting for room): a stream port's packet carries them
-   (data_matrix.h), a provider's line and a UART's queue honour them. */
+/**
+ * @brief How a frame or a packet is sent (0: the normal queue, waiting for room): a stream port's packet carries them
+ * (data_matrix.h), a provider's line and a UART's queue honour them.
+ */
 //#ref-defines cmd_send_flag @alias Send flags @prefix CMD_SEND_
 #define CMD_SEND_URGENT (1u << 0)  //@alias Urgent @description Priority queue, sent before normal frames (matches ROUTER_FLAG_URGENT)
 #define CMD_SEND_SPARE  (1u << 1)  //@alias Keep spare @description Keep half of the queue free for replies and control frames
@@ -49,7 +51,7 @@ typedef struct {
 typedef struct {
   uint8_t* data;  /**< The answer's bytes */
   uint32_t cap;   /**< What the answer may hold: what cmd_reply() fills at most; longer data is paged by its command
-                       (ROUTER.MD "The handler") */
+                       (router.md "The handler") */
   uint32_t len;   /**< Written by the handler; 0 = empty answer */
 } cmd_out_t;
 

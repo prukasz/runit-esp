@@ -1,4 +1,7 @@
-/* PWM of the ESP's pins on LEDC: the channel and timer pools (esp_gpio.h, "PWM"). */
+/**
+ * @file esp_gpio_pwm.c
+ * @brief PWM of the ESP's pins on LEDC: the channel and timer pools (esp_gpio.h, "PWM").
+ */
 #include "driver/ledc.h"
 #include "esp_gpio.h"
 #include "kconfig/device_esp_gpio.h"
@@ -13,6 +16,7 @@
 _Static_assert((TIMER_MASK >> SOC_LEDC_TIMER_NUM) == 0, "PWM timer mask names a timer this chip doesn't have");
 _Static_assert((CHANNEL_MASK >> SOC_LEDC_CHANNEL_NUM) == 0, "PWM channel mask names a channel this chip doesn't have");
 
+/** @brief The LEDC timers and channels in use, shared by every PWM pin. Under the pins' lock. */
 static struct {
   struct {
     uint32_t frequency_Hz;
@@ -22,7 +26,11 @@ static struct {
   uint32_t channels_used;  // bit per LEDC channel
 } s_pwm;
 
-// The finest resolution the clock gives at this frequency (divider >= 1).
+/**
+ * @brief The finest duty resolution the clock gives at a frequency (the divider stays >= 1).
+ * @param frequency_Hz The frequency, in Hz.
+ * @return The resolution in bits, at most SOC_LEDC_TIMER_BIT_WIDTH.
+ */
 static uint8_t resolution_bits(uint32_t frequency_Hz) {
   uint8_t bits = 0;
   while (bits < SOC_LEDC_TIMER_BIT_WIDTH && ((uint64_t)frequency_Hz << (bits + 1)) <= ESP_GPIO_PWM_SRC_CLK_HZ) {
@@ -31,11 +39,22 @@ static uint8_t resolution_bits(uint32_t frequency_Hz) {
   return bits;
 }
 
-// Contract duty -> timer counts; IO_PWM_DUTY_MAX gives 2^bits (always on).
+/**
+ * @brief Maps a contract duty to timer counts, rounded to the nearest. IO_PWM_DUTY_MAX gives 2^bits (always on).
+ * @param duty The duty, 0..IO_PWM_DUTY_MAX.
+ * @param bits The timer's duty resolution.
+ * @return The counts.
+ */
 static uint32_t hw_duty(uint16_t duty, uint8_t bits) {
   return (uint32_t)((((uint64_t)duty << bits) + IO_PWM_DUTY_MAX / 2) / IO_PWM_DUTY_MAX);
 }
 
+/**
+ * @brief Finds a timer from TIMER_MASK: one in use at a frequency, or one that is free.
+ * @param in_use true to find a timer in use at `frequency_Hz`, false to find a free timer.
+ * @param frequency_Hz The frequency, in Hz (used when `in_use`).
+ * @return The timer, or ESP_GPIO_PWM_TIMER_NONE when none matches.
+ */
 static uint8_t find_timer(bool in_use, uint32_t frequency_Hz) {
   for (uint8_t t = 0; t < SOC_LEDC_TIMER_NUM; t++) {
     if (!(TIMER_MASK & (1u << t))) {
@@ -50,7 +69,13 @@ static uint8_t find_timer(bool in_use, uint32_t frequency_Hz) {
   return ESP_GPIO_PWM_TIMER_NONE;
 }
 
-// Timer t (re)configured at frequency_Hz; its users are the caller's.
+/**
+ * @brief Configures timer t at a frequency, with the finest resolution the clock gives there, and records it. Its users
+ * are kept by the caller.
+ * @param t The timer.
+ * @param frequency_Hz The frequency, in Hz.
+ * @return NULL, or the LEDC error.
+ */
 static err_h timer_start(uint8_t t, uint32_t frequency_Hz) {
   const uint8_t bits = resolution_bits(frequency_Hz);
   const ledc_timer_config_t cfg = {
@@ -66,7 +91,12 @@ static err_h timer_start(uint8_t t, uint32_t frequency_Hz) {
   return NULL;
 }
 
-// Timer t freed once nothing uses it (the driver wants a pause first).
+/**
+ * @brief Pauses and deconfigures timer t once nothing uses it (the driver wants a pause first), and clears its record.
+ * Every step runs.
+ * @param t The timer.
+ * @return The first LEDC error, or NULL.
+ */
 static err_h timer_stop(uint8_t t) {
   err_h err = ERR_ESP(ledc_timer_pause(PWM_MODE, (ledc_timer_t)t));
   const ledc_timer_config_t cfg = {.speed_mode = PWM_MODE, .timer_num = (ledc_timer_t)t, .deconfigure = true};
@@ -76,17 +106,33 @@ static err_h timer_stop(uint8_t t) {
   return err;
 }
 
+/**
+ * @brief Drops one user of timer t. The last user stops the timer.
+ * @param t The timer.
+ * @return NULL, or the error of timer_stop.
+ */
 static err_h timer_drop(uint8_t t) {
   return --s_pwm.timer[t].users ? NULL : timer_stop(t);
 }
 
+/**
+ * @brief Writes the pin's duty to its channel, scaled to the timer's resolution, and updates the output.
+ * @param p The pin's PWM state.
+ * @param t The timer the channel runs on.
+ * @return NULL, or the LEDC error.
+ */
 static err_h channel_write_duty(const esp_gpio_pwm_t* p, uint8_t t) {
   ERR_TRY_ESP(ledc_set_duty(PWM_MODE, (ledc_channel_t)p->channel, hw_duty(p->duty, s_pwm.timer[t].bits)));
   return ERR_ESP(ledc_update_duty(PWM_MODE, (ledc_channel_t)p->channel));
 }
 
-/* The pin's channel routed to timer t at the pin's duty. The first bind configures the channel (and takes the pin); a
- * move only switches the timer: configuring again would reserve a pin LEDC holds already. */
+/**
+ * @brief Routes the pin's channel to timer t at the pin's duty. The first bind configures the channel and takes the
+ * pin; a move only switches the timer, since configuring again would reserve a pin LEDC already holds.
+ * @param pin The pin.
+ * @param t The timer.
+ * @return NULL, or the LEDC error.
+ */
 static err_h channel_bind(const esp_gpio_pin_t* pin, uint8_t t) {
   const esp_gpio_pwm_t* p = &pin->hw.pwm;
   if (p->timer != ESP_GPIO_PWM_TIMER_NONE) {

@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_screen_id.h
  * @brief The number of the sys_screen module (module_id.h): MODULE_ID_SCREEN, the module of its errors.
  */
 #pragma once

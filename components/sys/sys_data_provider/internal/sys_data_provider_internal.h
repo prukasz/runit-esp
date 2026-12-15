@@ -1,10 +1,10 @@
-#pragma once
-
 /**
  * @file sys_data_provider_internal.h
  * @brief The seam between the registry (sys_data_provider.c: the slots, the locks, the lifecycle) and its router
  * (router/sys_data_provider_router.c: the wire format). Not on the component's public include path.
  */
+
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>

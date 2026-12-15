@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file vm_screen_adapter_id.h
  * @brief The number of the vm_screen_adapter module (module_id.h): MODULE_ID_VM_SCREEN, the module of its errors.
  */
 #pragma once

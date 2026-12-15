@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render.h
  * @brief The render adapter: the engine's task and lock, its one pool and the draw buffers, on one
  *        display (contract DISPLAY). Not a device: its remote commands are under MODULE_ID_RENDER
  *        (router/sys_render_router.h). What is on the screen is the upper layers': they call the
@@ -39,7 +39,7 @@ typedef enum sys_render_state_e {
 
 SYS_EVENTS_DECLARE(RENDER, MODULE_ID_RENDER, SYS)
 
-/** @brief install args and answer */
+/** @brief The args of sys_render_install, and the answer of sys_render_get_install */
 typedef struct {
     uint8_t display;     /**< Display device (contract DISPLAY) */
     uint8_t touch;       /**< Touch device (contract TOUCH) */
@@ -48,7 +48,7 @@ typedef struct {
     uint8_t refresh_hz;  /**< Frames a second at most: CONFIG_SYS_RENDER_REFRESH_HZ_MIN .. _MAX */
 } __attribute__((packed)) sys_render_install_t;
 
-/** @brief set_rotation args and answer */
+/** @brief The rotation as the remote OP_ROTATION reads and writes it (router/sys_render_router.h) */
 typedef struct {
     uint8_t rotation; /**< sys_display_orientation_e: 0..3 (0, 90, 180, 270 deg) */
 } __attribute__((packed)) sys_render_rotation_t;
@@ -86,22 +86,23 @@ MUST_USE err_h sys_render_get_install(sys_render_install_t *out);
 
 /**
  * @brief Waits for the last FLUSH, publishes RENDER_EV_RESET, deletes the display, stops the
- * engine, frees the pool and the buffers and stops listening to the display. Empty: nothing to do.
+ * engine, frees the pool and the buffers and stops listening to the display. The state becomes
+ * EMPTY. Empty: nothing to do.
  * @return NULL
  */
 MUST_USE err_h sys_render_reset(void);
 
 /**
  * @brief Starts drawing, the whole screen redrawn. A suspended display leaves the adapter PAUSED.
- * Starting a running adapter does nothing.
+ * Starting a running or paused adapter does nothing.
  * @return ERR_RENDER_NOT_INSTALLED when empty, or the error of reading the display's INFO (the
  * state is then unchanged)
  */
 MUST_USE err_h sys_render_start(void);
 
 /**
- * @brief Stops drawing after the last FLUSH; the objects stay. Stopping a stopped adapter does
- * nothing.
+ * @brief Stops drawing after the last FLUSH; the objects stay. A flush that times out resets the
+ * display. Stopping a stopped adapter does nothing.
  * @return ERR_RENDER_NOT_INSTALLED when empty
  */
 MUST_USE err_h sys_render_stop(void);
@@ -133,13 +134,15 @@ MUST_USE err_h sys_render_get_state(uint8_t *out);
  * @brief Before anything that makes the engine allocate: whether `need` bytes fit in the engine's
  * pool (its largest free block) and leave CONFIG_SYS_RENDER_POOL_RESERVE_BYTES free.
  * @param[in] need Bytes the caller is about to make the engine allocate
- * @return ERR_RENDER_NOT_INSTALLED when empty, ERR_RENDER_POOL_BELOW_RESERVE{free, need, reserve}
+ * @return ERR_RENDER_NOT_INSTALLED when empty, ERR_RENDER_POOL_BELOW_RESERVE{free, need, reserve},
+ * or NULL
  */
 MUST_USE err_h sys_render_pool_check(uint32_t need);
 
 /**
- * @brief Draws a built-in diagnostic test screen (RGB bars, frame border, live animated bar and
- *        uptime counter) on the installed display to verify wiring, colours, orientation and DMA.
+ * @brief Draws a built-in diagnostic test screen (RGB swatches, frame border, live animated bar and
+ *        a counter of the seconds since it was drawn) on the installed display to verify wiring,
+ *        colours, orientation and DMA.
  * @return ERR_RENDER_NOT_INSTALLED when empty, or NULL
  */
 MUST_USE err_h sys_render_test_screen(void);

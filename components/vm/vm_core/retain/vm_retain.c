@@ -1,3 +1,9 @@
+/**
+ * @file vm_retain.c
+ * @brief Retentive VM objects (vm_retain.h): snapshots changed retentive values in RAM, persists them asynchronously
+ * on the retain task and restores them on program start.
+ */
+
 #include "vm_retain.h"
 #include <string.h>
 #include "vm_errors.h"
@@ -8,37 +14,47 @@
 #include "vm_obj_access.h"
 #include "vm_store.h"
 
-#define VM_RETAIN_PART   "nvs"        // the default partition (made ready by the boot step "nvs")
-#define VM_RETAIN_NS     "vm"         // its namespace
-#define VM_RETAIN_KEY    "retain"     // the one value in it
-#define RETAIN_HDR_LEN   2u           // u16 count
-#define RETAIN_REC_FIXED 4u           // u8 name_len + u8 type + u16 size
-#define RETAIN_PERIOD_MS ((uint64_t)CONFIG_VM_RETAIN_PERIOD_S * 1000u)
+/** @brief NVS storage location, binary record framing and periodic capture interval. */
+#define VM_RETAIN_PART   "nvs"        /**< Default partition (made ready by boot step "nvs") */
+#define VM_RETAIN_NS     "vm"         /**< NVS namespace */
+#define VM_RETAIN_KEY    "retain"     /**< NVS key holding the retentive record */
+#define RETAIN_HDR_LEN   2u           /**< Header size: u16 count */
+#define RETAIN_REC_FIXED 4u           /**< Per-entry header size: u8 name_len + u8 type + u16 size */
+#define RETAIN_PERIOD_MS ((uint64_t)CONFIG_VM_RETAIN_PERIOD_S * 1000u)  /**< Periodic capture interval (ms) */
 
+/** @brief Background task writing dirty retentive snapshots to NVS. */
 U_TASK_DEFINE(vm_retain_task_h, CONFIG_VM_RETAIN_TASK_STACK);
 
-/* Guards the record (rec, len, dirty) and the change of `active` on clear. The VM task only try-locks it, so a flash
-   write in progress never stalls a pass: the capture is taken on a later pass instead. */
+/**
+ * @brief Mutex guarding the RAM record (`rec`, `len`, `dirty`) and `active` during clear.
+ * The VM task only try-locks it so an ongoing flash write never stalls a pass.
+ */
 U_MUTEX_DEFINE(vm_retain_mutex);
 
+/** @brief Retentive snapshot state kept in PSRAM BSS. */
 static struct {
-  nvs_store_ns_t ns;
+  nvs_store_ns_t ns;                     /**< Open NVS namespace handle */
 
-  /* The record as it is to be stored: read from the store at boot, then each capture of the running program. The
-     newest values are always here, stored or not yet (dirty): a restore reads them from here, not from flash. */
-  uint8_t rec[CONFIG_VM_RETAIN_MAX_BYTES];
-  uint32_t len;  // 0: nothing kept
-  bool dirty;    // rec not stored yet
+  /* The record as it is to be stored: read from NVS at boot, then updated by each capture. */
+  uint8_t rec[CONFIG_VM_RETAIN_MAX_BYTES]; /**< Serialized retentive snapshot */
+  uint32_t len;                            /**< Byte length of `rec` (0 = nothing kept) */
+  bool dirty;                              /**< True while `rec` has changes not yet written to NVS */
 
-  uint32_t budget;                // record bytes the loaded program reserved
-  volatile bool restore_pending;  // loaded, not started yet
-  volatile bool active;           // started, not torn down or cleared: saving allowed
-  uint64_t next_ms;
-  bool retry;      // the lock was busy (a flash write): capture on the next pass
-  vm_pass_t from;  // the window open at the last capture: a retentive object changed since is captured again
+  uint32_t budget;                         /**< Record bytes reserved by the loaded program */
+  volatile bool restore_pending;           /**< Loaded, not yet restored/started */
+  volatile bool active;                    /**< Started and not torn down or cleared: saving allowed */
+  uint64_t next_ms;                        /**< Next periodic capture deadline (ms) */
+  bool retry;                              /**< True if try-lock failed on the last period: retry next pass */
+  vm_pass_t from;                          /**< Change-tracking watermark at last capture */
 } s_retain U_PSRAM_BSS;
 
-// `n` bytes into the record at `*off`; true when they differ from what was there.
+/**
+ * @brief Copies `n` bytes from `src` into `s_retain.rec` at `*off` and reports whether any byte differed.
+ * @param[in,out] off Current offset in `s_retain.rec`, advanced by `n`.
+ * @param[in]     src Source bytes.
+ * @param[in]     n   Byte count.
+ * @return true if the written bytes differed from the previous record contents.
+ */
 static bool put(uint32_t* off, const void* src, uint32_t n) {
   uint8_t* dst = &s_retain.rec[*off];
   const bool diff = memcmp(dst, src, n) != 0;
@@ -47,7 +63,10 @@ static bool put(uint32_t* off, const void* src, uint32_t n) {
   return diff;
 }
 
-/* Whether a retentive object changed since the last capture (vm_obj_changed_since). */
+/**
+ * @brief Checks whether any retentive object changed since the previous capture (`s_retain.from`).
+ * @return true if at least one retentive object was modified.
+ */
 static bool retentive_changed(void) {
   const vm_registry_t* g = &g_vm_store.reg[VM_REG_OBJ];
   for (uint16_t i = 0; i < g->count; i++) {
@@ -57,8 +76,10 @@ static bool retentive_changed(void) {
   return false;
 }
 
-/* Every retentive object into the record, under the lock; the load-time budget guarantees it fits. True when the
-   record changed. */
+/**
+ * @brief Serializes all retentive objects into `s_retain.rec` under `vm_retain_mutex`; load-time budget guarantees fit.
+ * @return true when the serialized record changed compared to its previous contents.
+ */
 static bool capture(void) {
   s_retain.from = g_vm_pass;
   const vm_registry_t* g = &g_vm_store.reg[VM_REG_OBJ];
@@ -86,7 +107,11 @@ static bool capture(void) {
   return changed;
 }
 
-/* Capture and give a change to the retain task. False when the lock was busy (VM task: try again next pass). */
+/**
+ * @brief Captures retentive objects if any changed and notifies the retain task when the record differs.
+ * @param[in] wait true to block on `vm_retain_mutex` (stopped/barrier saves); false to try-lock on the VM pass.
+ * @return true when completed or nothing changed; false when `wait` is false and the mutex was busy.
+ */
 static bool hand_over(bool wait) {
   if (!s_retain.active || !retentive_changed()) return true;  // nothing new to keep: no lock, no copy
   if (!xSemaphoreTake(vm_retain_mutex, wait ? portMAX_DELAY : 0)) return false;
@@ -97,6 +122,13 @@ static bool hand_over(bool wait) {
   return true;
 }
 
+/**
+ * @brief Finds a retentive object in the loaded program by exact tag name.
+ * @param[in]  name     Name bytes (not NUL-terminated).
+ * @param[in]  name_len Name length in bytes.
+ * @param[out] out_id   Matched object ID.
+ * @return Matching object handle, or NULL if absent.
+ */
 static vm_obj_h find_retentive(const char* name, uint8_t name_len, uint16_t* out_id) {
   const vm_registry_t* g = &g_vm_store.reg[VM_REG_OBJ];
   for (uint16_t i = 0; i < g->count; i++) {
@@ -112,8 +144,12 @@ static vm_obj_h find_retentive(const char* name, uint8_t name_len, uint16_t* out
   return NULL;
 }
 
-/* Put the kept values into matching objects. The record may have come from flash, so every length is checked; a
-   malformed record stops at the bad byte. */
+/**
+ * @brief Applies a serialized retentive record to matching retentive objects, validating every length against `len`.
+ * @param[in] buf Serialized record buffer (may come from flash).
+ * @param[in] len Buffer length in bytes.
+ * @return NULL on success, or ERR_VM_RETAIN_CORRUPT at the first malformed offset.
+ */
 static MUST_USE err_h apply(const uint8_t* buf, uint32_t len) {
   if (len == 0) return NULL;  // nothing kept
   if (len < RETAIN_HDR_LEN) return ERR_NEW(ERR_VM_RETAIN_CORRUPT, .offset = 0);
@@ -150,6 +186,10 @@ static MUST_USE err_h apply(const uint8_t* buf, uint32_t len) {
   return NULL;
 }
 
+/**
+ * @brief Background task that flushes dirty RAM retentive records to NVS on notification.
+ * @param[in] arg Unused.
+ */
 static void vm_retain_task(void* arg) {
   (void)arg;
   while (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) > 0) {

@@ -1,8 +1,3 @@
-#pragma once
-
-#include "errors.h"
-#include "sys_wifi_id.h"
-
 /**
  * @file sys_wifi_errors.h
  * @brief Error definitions for the Wi-Fi station (MODULE_ID_WIFI).
@@ -11,6 +6,16 @@
  * types, compile-time assertions, duplicate ID checks, and logger metadata.
  */
 
+#pragma once
+
+#include "errors.h"
+#include "sys_wifi_id.h"
+
+/**
+ * @brief The Wi-Fi station's error map: one X-Macro row per error (tag, ID, severity, payload).
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_WIFI_MAP(X, M)                                                                                        \
   X(M, ERR_WIFI_BAD_ARG,       1, ERR_SEV_HIGH,   {}) /* NULL pointer, empty SSID, or invalid parameter */            \
   X(M, ERR_WIFI_BAD_STATE,     2, ERR_SEV_HIGH,   { uint8_t state; }) /* connect with no network set */               \

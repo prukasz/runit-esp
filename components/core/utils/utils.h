@@ -1,3 +1,10 @@
+/**
+ * @file utils.h
+ * @brief The firmware's shared helpers: the C library and FreeRTOS includes every source uses, the static object
+ * definitions (U_*_DEFINE: each allocates its object statically and creates it in a constructor, before app_main), the
+ * time and mutex macros, and the singly linked list macros (LL_*).
+ */
+
 #pragma once
 
 #include <assert.h>
@@ -67,7 +74,8 @@ extern "C" {
  * one tick (pdMS_TO_TICKS rounds down, so short timeouts could become 0).
  */
 #define MSEC(ms) ((TickType_t)(((uint64_t)(ms) * configTICK_RATE_HZ + 999u) / 1000u))
-#define NO_WAIT  0  // a timeout of 0 ticks; forever is portMAX_DELAY
+/** @brief A timeout of 0 ticks; forever is portMAX_DELAY. */
+#define NO_WAIT  0
 
 /* ----------------------------------------------------------------------------
  * Static object definitions
@@ -92,7 +100,8 @@ extern "C" {
   }
 
 /**
- * @brief Drops every item of a NOSPLIT / ALLOWSPLIT ring buffer. NULL: nothing. Any task, not an ISR.
+ * @brief Drops every item of a NOSPLIT / ALLOWSPLIT ring buffer. Any task, not an ISR.
+ * @param rb The ring buffer; NULL: nothing.
  */
 static inline void u_ringbuf_clear(RingbufHandle_t rb) {
   size_t size = 0;
@@ -132,29 +141,49 @@ static inline void u_ringbuf_clear(RingbufHandle_t rb) {
     name = xSemaphoreCreateRecursiveMutexStatic(&_##name##_buffer); \
   }
 
+/**
+ * @brief Takes a mutex and waits for it (U_MUTEX_GUARD).
+ * @param mtx The mutex.
+ * @return The mutex, to be held by the guard.
+ */
 static inline SemaphoreHandle_t u__mutex_take(SemaphoreHandle_t mtx) {
   (void)xSemaphoreTake(mtx, portMAX_DELAY);
   return mtx;
 }
 
+/**
+ * @brief Gives a mutex back when its guard goes out of scope (U_MUTEX_GUARD).
+ * @param[in] mtx The guard's mutex variable; a NULL handle is skipped.
+ */
 static inline void u__mutex_release(SemaphoreHandle_t* mtx) {
   if (*mtx != NULL) {
     (void)xSemaphoreGive(*mtx);
   }
 }
 
+/**
+ * @brief Takes a recursive mutex and waits for it (U_RMUTEX_GUARD).
+ * @param mtx The recursive mutex.
+ * @return The mutex, to be held by the guard.
+ */
 static inline SemaphoreHandle_t u__rmutex_take(SemaphoreHandle_t mtx) {
   (void)xSemaphoreTakeRecursive(mtx, portMAX_DELAY);
   return mtx;
 }
 
+/**
+ * @brief Gives a recursive mutex back when its guard goes out of scope (U_RMUTEX_GUARD).
+ * @param[in] mtx The guard's mutex variable; a NULL handle is skipped.
+ */
 static inline void u__rmutex_release(SemaphoreHandle_t* mtx) {
   if (*mtx != NULL) {
     (void)xSemaphoreGiveRecursive(*mtx);
   }
 }
 
+/** @brief Pastes two tokens. */
 #define U__CONCAT2(a, b) a##b
+/** @brief Pastes two tokens after expanding them, so __COUNTER__ gives a unique name. */
 #define U__CONCAT(a, b)  U__CONCAT2(a, b)
 
 /**
@@ -243,6 +272,7 @@ static inline void u__rmutex_release(SemaphoreHandle_t* mtx) {
  * ESP32-S3 and host builds keep static stacks.
  */
 #if defined(CONFIG_IDF_TARGET_ESP32)
+/** @brief Declares a task's handle `name` and its stack length; the stack is allocated when the task starts. */
 #define U_TASK_DEFINE(name, stack_words)                     \
   static const uint32_t _##name##_stack_len = (stack_words); \
   TaskHandle_t name = NULL
@@ -263,6 +293,7 @@ static inline void u__rmutex_release(SemaphoreHandle_t* mtx) {
     (void)xTaskCreatePinnedToCore((task_func), #name, _##name##_stack_len, (param), (priority), &(name), (core_id)); \
   } while (0)
 #else
+/** @brief Declares a task's handle `name` with its static stack and TCB. */
 #define U_TASK_DEFINE(name, stack_words)             \
   static StackType_t _##name##_stack[(stack_words)]; \
   static StaticTask_t _##name##_tcb;                 \

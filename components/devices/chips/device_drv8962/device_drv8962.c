@@ -1,8 +1,10 @@
-/*
- * DRV8962: quad half-bridge motor driver, no bus: every signal is a pin of another device. The whole device is this
- * file: nothing includes it, the rest of the firmware reaches it by its ID, the HBRIDGE contract, POWER_MONITOR (PMON:
- * a channel's current, only with its IPROPI pins wired) and its own ops (the current limit, a channel's fault, the live
- * settings).
+/**
+ * @file device_drv8962.c
+ * @brief DRV8962: quad half-bridge motor driver (pin-mapped, no bus), type 0x0049.
+ *
+ * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID, the HBRIDGE
+ * contract, POWER_MONITOR (PMON: a channel's current, only with its IPROPI pins wired) and its own ops (the current
+ * limit, a channel's fault, the live settings).
  *
  * The half bridges are two full bridges (channel 0 = OUT1+OUT2, channel 1 = OUT3+OUT4) or four half bridges, by
  * `topology`. IN1..IN4 carry the PWM, EN1..EN4 enable the half bridges, IPROPI1..IPROPI4 are the current sense outputs
@@ -23,8 +25,10 @@
 
 SYS_DEVICE_TYPE_DECLARE(DRV8962, 0x0049)
 
+/** @brief Maximum programmable chopping current limit in mA. */
 #define DRV8962_CURRENT_LIMIT_MAX_MA 10000u
 
+/** @brief Half-bridge pairing topology. */
 //#ref-enum @alias DRV8962 Topology
 typedef enum drv8962_topology_e {
   DRV8962_TOPOLOGY_2_FULL_BRIDGES = 0,  //@alias Two full bridges @description Two full bridges: ch0 (OUT1+OUT2), ch1 (OUT3+OUT4)
@@ -49,14 +53,14 @@ typedef struct __attribute__((packed)) {
   uint8_t turn_off_at_ocp;    /**< 1 = brake a channel over the limit */
 } drv8962_settings_t;
 
-/*******************************************************************************
- * OWN_DRV8962 : own operations
- *   OP_CURRENT_LIMIT - the chip's chopping limit (VREF), every channel
- *   OP_CLEAR_FAULT   - nSLEEP reset pulse clears the chip's latches; the channel brakes
- *   OP_FAULT         - a channel's latched fault
- *   OP_SETTINGS      - the live settings, both sides
- *   OP_PIN           - nFAULT fell or an IPROPI pin rose (LOCAL | ALWAYS | TAIL)
- ******************************************************************************/
+/**
+ * @brief OWN_DRV8962 operations:
+ * - OP_CURRENT_LIMIT: chip chopping limit (VREF) across all channels
+ * - OP_CLEAR_FAULT: nSLEEP reset pulse clearing latches and braking the channel
+ * - OP_FAULT: read a channel's latched fault state
+ * - OP_SETTINGS: live topology/limit/OCP-brake settings (R/W)
+ * - OP_PIN: nFAULT falling edge or IPROPI rising edge (LOCAL | ALWAYS | TAIL)
+ */
 #define OWN_DRV8962_OPERATIONS(X, P)                                                       \
   X(P, OP_CURRENT_LIMIT, 0x00, cmd_none_t,             drv8962_limit_t,        0)          \
   X(P, OP_CLEAR_FAULT,   0x01, cmd_none_t,             hbridge_channel_args_t, 0)          \
@@ -67,14 +71,14 @@ typedef struct __attribute__((packed)) {
 
 SYS_DEVICE_OWN_DECLARE(OWN_DRV8962)
 
-/* Indexes into drv8962_cfg_t.pin. */
+/** @brief Indices into drv8962_cfg_t::pin and drv_t::pin. */
 enum {
-  PIN_IN1 = 0,
-  PIN_EN1 = 4,
-  PIN_IPROPI1 = 8,
-  PIN_NSLEEP = 12,
-  PIN_NFAULT = 13,
-  PIN_VREF = 14,
+  PIN_IN1 = 0,     /**< First PWM input pin (IN1..IN4) */
+  PIN_EN1 = 4,     /**< First half-bridge enable pin (EN1..EN4) */
+  PIN_IPROPI1 = 8, /**< First current-sense ADC pin (IPROPI1..IPROPI4) */
+  PIN_NSLEEP = 12, /**< Sleep/reset output pin */
+  PIN_NFAULT = 13, /**< Fault open-drain input pin */
+  PIN_VREF = 14,   /**< Current-limit DAC reference pin */
   DRV8962_PINS = 15,
 };
 
@@ -88,57 +92,88 @@ typedef struct __attribute__((packed)) {
   uint8_t turn_off_at_ocp;         /**< 1 = brake channel upon overcurrent, 0 = continue */
 } drv8962_cfg_t;
 
+/** @brief Hardware constants, timing delays and current-sensing parameters. */
 #define HALF_BRIDGES          4u
 #define PWM_FREQ_DEFAULT_HZ   20000u
 #define RIPROPI_DEFAULT_OHMS  3090u
-#define DRIVE_DEADBAND        20     // a full-bridge drive below this (0.5 %) brakes
-#define WAKE_DELAY_MS         2u     // tWAKE: 1.2 ms max before the inputs are taken
-#define SLEEP_PULSE_US        30u    // nSLEEP reset pulse that clears the fault latches
-#define SLEEP_WAKE_US         1000u  // and the wait after it
-#define VREF_MIN_MV           50u    // a floating VREF sets an undefined threshold: always 50 .. 3300 mV
-#define VREF_MAX_MV           3300u
-#define AIPROPI_UA_PER_A      212u   // IPROPI: 212 uA per A, so I(mA) = V(mV) * 10^6 / (212 * R)
-#define IPROPI_HYSTERESIS_PCT 10u    // an IPROPI window re-arms this far under the limit's voltage
-#define IPROPI_SAMPLES        2u     // readings in a row over the limit before the event (one PWM spike does not count)
+#define DRIVE_DEADBAND        20     /**< Full-bridge drive below this (0.5%) brakes */
+#define WAKE_DELAY_MS         2u     /**< tWAKE: 1.2 ms max before inputs are sampled */
+#define SLEEP_PULSE_US        30u    /**< nSLEEP low pulse width to clear fault latches */
+#define SLEEP_WAKE_US         1000u  /**< Wake delay after nSLEEP pulse */
+#define VREF_MIN_MV           50u    /**< Floating VREF sets an undefined threshold: always 50..3300 mV */
+#define VREF_MAX_MV           3300u  /**< Maximum VREF DAC voltage */
+#define AIPROPI_UA_PER_A      212u   /**< IPROPI gain: 212 uA/A, so I(mA) = V(mV) * 10^6 / (212 * R) */
+#define IPROPI_HYSTERESIS_PCT 10u    /**< IPROPI ADC window hysteresis (% below threshold) */
+#define IPROPI_SAMPLES        2u     /**< Consecutive over-limit samples before tripping (filters PWM spikes) */
 
+/** @brief Per-channel drive and latched fault state. */
 typedef struct {
-  int16_t drive;
-  int32_t last_mA;
-  bool fault;
-  uint8_t reason;  // sys_hbridge_fault_reason_e
+  int16_t drive;   /**< Last commanded drive */
+  int32_t last_mA; /**< Last sampled channel current in mA */
+  bool fault;      /**< True when a fault is latched on this channel */
+  uint8_t reason;  /**< sys_hbridge_fault_reason_e */
 } channel_t;
 
+/** @brief Driver context of one DRV8962: topology, pin claims, sense resistors and per-channel state. */
 typedef struct {
-  uint8_t id;
-  uint8_t topology;
-  bool turn_off_at_ocp;
-  /* Every signal, each locked: EN and nSLEEP outputs, nFAULT an input, IN (PWM), IPROPI (ADC) and VREF (DAC), whose
-   * duty, window and voltage are IO writes. */
+  uint8_t id;                         /**< Device ID */
+  uint8_t topology;                   /**< drv8962_topology_e */
+  bool turn_off_at_ocp;               /**< Brake channel automatically on fault/OCP */
+  /** Every signal, each locked: EN and nSLEEP outputs, nFAULT an input, IN (PWM), IPROPI (ADC) and VREF (DAC). */
   sys_io_claim_t pin[DRV8962_PINS];
-  uint32_t ripropi_ohms[HALF_BRIDGES];
-  uint32_t current_limit_mA;  // 0 = none
-  channel_t ch[HALF_BRIDGES];
+  uint32_t ripropi_ohms[HALF_BRIDGES]; /**< Sense resistor value per half bridge (ohms) */
+  uint32_t current_limit_mA;          /**< Active chopping limit across all channels (0 = none) */
+  channel_t ch[HALF_BRIDGES];         /**< Per-channel state */
 } drv_t;
 
+/** @brief Device context type for OP_DECLARE_* handlers. */
 #define SYS_DEVICE_CTX drv_t
 
+/**
+ * @brief Checks whether pin slot `idx` is wired (not SYS_IO_PIN_NONE).
+ * @param[in] c   Driver context.
+ * @param[in] idx Pin slot index (PIN_*).
+ * @return true if wired.
+ */
 static bool has_pin(const drv_t* c, uint8_t idx) {
   return sys_io_pin_valid(c->pin[idx].pin);
 }
 
+/**
+ * @brief Number of logical channels in the active topology (2 full bridges or 4 half bridges).
+ * @param[in] c Driver context.
+ * @return Channel count (2 or 4).
+ */
 static uint8_t channel_count(const drv_t* c) {
   return c->topology == DRV8962_TOPOLOGY_2_FULL_BRIDGES ? 2 : 4;
 }
 
-// The half bridges of a channel: a full bridge is two (first, first + 1), a half bridge one.
+/**
+ * @brief First half-bridge index belonging to logical channel `ch`.
+ * @param[in] c  Driver context.
+ * @param[in] ch Logical channel index.
+ * @return Half-bridge index (0..3).
+ */
 static uint8_t first_bridge(const drv_t* c, uint8_t ch) {
   return c->topology == DRV8962_TOPOLOGY_2_FULL_BRIDGES ? (uint8_t)(ch * 2u) : ch;
 }
 
+/**
+ * @brief Last half-bridge index belonging to logical channel `ch`.
+ * @param[in] c  Driver context.
+ * @param[in] ch Logical channel index.
+ * @return Half-bridge index (0..3).
+ */
 static uint8_t last_bridge(const drv_t* c, uint8_t ch) {
   return (uint8_t)(first_bridge(c, ch) + (c->topology == DRV8962_TOPOLOGY_2_FULL_BRIDGES ? 1u : 0u));
 }
 
+/**
+ * @brief Validates that logical channel `ch` exists in the current topology.
+ * @param[in] c  Driver context.
+ * @param[in] ch Logical channel index.
+ * @return NULL when valid, or ERR_DEV_BAD_PIN.
+ */
 static err_h check_channel(const drv_t* c, uint8_t ch) {
   ERR_CHECK(ch < channel_count(c), ERR_DEV_BAD_PIN, .id = c->id, .pin = ch);
   return NULL;
@@ -146,12 +181,25 @@ static err_h check_channel(const drv_t* c, uint8_t ch) {
 
 /* ---- Current ---- */
 
+/**
+ * @brief Converts `c->current_limit_mA` into the corresponding IPROPI/VREF voltage in mV for sense resistor `ohms`.
+ * @param[in] c    Driver context.
+ * @param[in] ohms IPROPI sense resistor value in ohms.
+ * @return Voltage in mV, clamped to UINT16_MAX.
+ */
 static uint32_t limit_mV(const drv_t* c, uint32_t ohms) {
   const uint64_t mV = (uint64_t)c->current_limit_mA * AIPROPI_UA_PER_A * ohms / 1000000u;
   return mV > UINT16_MAX ? UINT16_MAX : (uint32_t)mV;
 }
 
-// A channel's current (full bridge: the larger half bridge; 0 for a half bridge without IPROPI), remembered.
+/**
+ * @brief Reads a channel's current in mA (for a full bridge, the larger half bridge; 0 if no IPROPI wired) and caches
+ * it in `c->ch[ch].last_mA`.
+ * @param[in,out] c      Driver context.
+ * @param[in]     ch     Logical channel index.
+ * @param[out]    out_mA Measured current in mA.
+ * @return NULL on success, or ADC read error.
+ */
 static err_h read_current_mA(drv_t* c, uint8_t ch, int32_t* out_mA) {
   *out_mA = 0;
   for (uint8_t b = first_bridge(c, ch); b <= last_bridge(c, ch); b++) {
@@ -167,12 +215,22 @@ static err_h read_current_mA(drv_t* c, uint8_t ch, int32_t* out_mA) {
   return NULL;
 }
 
+/**
+ * @brief Checks whether `mA` meets or exceeds the configured `current_limit_mA`.
+ * @param[in] c  Driver context.
+ * @param[in] mA Measured current in mA.
+ * @return true when a limit is active and `mA >= current_limit_mA`.
+ */
 static bool over_limit(const drv_t* c, int32_t mA) {
   return c->current_limit_mA > 0 && mA >= 0 && (uint32_t)mA >= c->current_limit_mA;
 }
 
-/* VREF sets the chopping threshold of the whole chip (VREF / RIPROPI): set through the smallest IPROPI resistor, so no
- * half bridge passes the limit; no limit: VREF at its maximum. */
+/**
+ * @brief Drives VREF from `c->current_limit_mA` using the smallest IPROPI resistor so no half bridge exceeds the limit;
+ * drives VREF_MAX_MV when no limit is set.
+ * @param[in] c Driver context.
+ * @return NULL on success, or DAC write error.
+ */
 static err_h apply_vref(drv_t* c) {
   if (!has_pin(c, PIN_VREF)) {
     return NULL;
@@ -186,7 +244,11 @@ static err_h apply_vref(drv_t* c) {
   return SYS_IO_WRITE(c->pin[PIN_VREF].pin, OP_VOLTAGE, .voltage_mV = (int32_t)mV);
 }
 
-// Every IPROPI window at the limit's voltage (an event after IPROPI_SAMPLES readings over it); off without a limit.
+/**
+ * @brief Arms or disables the ADC window interrupt on every wired IPROPI pin according to `c->current_limit_mA`.
+ * @param[in] c Driver context.
+ * @return First IO error encountered, or NULL.
+ */
 static err_h arm_ipropi(drv_t* c) {
   err_h err = NULL;
   for (uint8_t b = 0; b < HALF_BRIDGES; b++) {
@@ -203,7 +265,12 @@ static err_h arm_ipropi(drv_t* c) {
   return err;
 }
 
-// The limit to VREF (nothing kept when that fails), then the IPROPI windows.
+/**
+ * @brief Updates the chopping current limit: applies VREF first (rolling back on failure), then arms IPROPI windows.
+ * @param[in,out] c        Driver context.
+ * @param[in]     limit_mA New current limit in mA (0 = disabled).
+ * @return NULL on success, or IO error.
+ */
 static err_h set_limit(drv_t* c, uint32_t limit_mA) {
   const uint32_t old = c->current_limit_mA;
   c->current_limit_mA = limit_mA;
@@ -217,12 +284,24 @@ static err_h set_limit(drv_t* c, uint32_t limit_mA) {
 
 /* ---- Outputs ---- */
 
+/**
+ * @brief Writes PWM duty to half-bridge input `IN1 + bridge` if wired.
+ * @param[in] c      Driver context.
+ * @param[in] bridge Half-bridge index (0..3).
+ * @param[in] duty   PWM duty value.
+ * @return NULL on success, or IO write error.
+ */
 static err_h set_in(drv_t* c, uint8_t bridge, uint32_t duty) {
   return has_pin(c, PIN_IN1 + bridge) ? SYS_IO_WRITE(c->pin[PIN_IN1 + bridge].pin, OP_PWM_DUTY, .duty = duty) : NULL;
 }
 
-/* EN of every half bridge of the channel (brake: on, coast: off), its IN low. Every pin is written even if one
- * fails (the safe-state path). */
+/**
+ * @brief Halts channel `ch` (brake: EN high, coast: EN low) with IN low; writes every pin even if one fails.
+ * @param[in,out] c     Driver context.
+ * @param[in]     ch    Logical channel index.
+ * @param[in]     brake true to brake, false to coast.
+ * @return First IO error encountered, or NULL.
+ */
 static err_h chip_halt(drv_t* c, uint8_t ch, bool brake) {
   err_h err = NULL;
   for (uint8_t b = first_bridge(c, ch); b <= last_bridge(c, ch); b++) {
@@ -233,6 +312,12 @@ static err_h chip_halt(drv_t* c, uint8_t ch, bool brake) {
   return err;
 }
 
+/**
+ * @brief Halts every logical channel (brake or coast), reaching every channel even on error.
+ * @param[in,out] c     Driver context.
+ * @param[in]     brake true to brake, false to coast.
+ * @return First IO error encountered, or NULL.
+ */
 static err_h halt_all(drv_t* c, bool brake) {
   err_h err = NULL;
   for (uint8_t ch = 0; ch < channel_count(c); ch++) {
@@ -241,8 +326,13 @@ static err_h halt_all(drv_t* c, bool brake) {
   return err;
 }
 
-/* A full bridge in slow decay: forward IN1 100 % and IN2 the complement of the drive, reverse the other way round. A
- * half bridge: its IN at the drive. */
+/**
+ * @brief Drives channel `ch`: full bridges use slow decay (100% + complement PWM); half bridges drive IN directly.
+ * @param[in,out] c     Driver context.
+ * @param[in]     ch    Logical channel index.
+ * @param[in]     drive Signed drive value (`-SYS_HBRIDGE_DRIVE_MAX..SYS_HBRIDGE_DRIVE_MAX`).
+ * @return NULL on success, or IO error.
+ */
 static err_h chip_drive(drv_t* c, uint8_t ch, int16_t drive) {
   const bool full = c->topology == DRV8962_TOPOLOGY_2_FULL_BRIDGES;
   if (full && drive > -DRIVE_DEADBAND && drive < DRIVE_DEADBAND) {
@@ -265,13 +355,25 @@ static err_h chip_drive(drv_t* c, uint8_t ch, int16_t drive) {
 
 /* ---- Faults ---- */
 
-// Latches a channel's fault and brakes it (turn_off_at_ocp); the caller publishes once the state is final.
+/**
+ * @brief Latches a fault on channel `ch` and brakes it when `turn_off_at_ocp` is set; caller publishes the event.
+ * @param[in,out] c      Driver context.
+ * @param[in]     ch     Logical channel index.
+ * @param[in]     reason sys_hbridge_fault_reason_e.
+ * @return NULL on success, or halt error.
+ */
 static err_h mark_fault(drv_t* c, uint8_t ch, uint8_t reason) {
   c->ch[ch].fault = true;
   c->ch[ch].reason = reason;
   return c->turn_off_at_ocp ? chip_halt(c, ch, true) : NULL;
 }
 
+/**
+ * @brief Publishes the HBRIDGE_EV_* event matching channel `ch`'s latched fault reason.
+ * @param[in] c  Driver context.
+ * @param[in] ch Logical channel index.
+ * @return NULL on success, or event publish error.
+ */
 static err_h publish_fault(const drv_t* c, uint8_t ch) {
   const int32_t mA = c->ch[ch].last_mA;
   switch (c->ch[ch].reason) {
@@ -284,7 +386,12 @@ static err_h publish_fault(const drv_t* c, uint8_t ch) {
   }
 }
 
-// A channel found over its limit (an IPROPI window, a CURRENT read): latched once, published.
+/**
+ * @brief Latches and publishes an overcurrent fault on channel `ch` once (no-op if already faulted).
+ * @param[in,out] c  Driver context.
+ * @param[in]     ch Logical channel index.
+ * @return First error encountered, or NULL.
+ */
 static err_h latch_overcurrent(drv_t* c, uint8_t ch) {
   if (c->ch[ch].fault) {
     return NULL;
@@ -294,8 +401,12 @@ static err_h latch_overcurrent(drv_t* c, uint8_t ch) {
   return err;
 }
 
-/* nFAULT fell: the chip says only "something is wrong", so the currents decide: the channels at their limit, else the
- * one channel that was driving, else every channel (thermal shutdown or supply UVLO). */
+/**
+ * @brief Handles nFAULT falling edge: attributes fault to over-limit channels, else the sole driving channel, else
+ * all channels as thermal shutdown or UVLO, then publishes events.
+ * @param[in,out] c Driver context.
+ * @return First error encountered, or NULL.
+ */
 static err_h on_nfault(drv_t* c) {
   const uint8_t n = channel_count(c);
   uint8_t over = 0, driving = 0, faulted = 0;
@@ -322,11 +433,10 @@ static err_h on_nfault(drv_t* c) {
   return err;
 }
 
-/*******************************************************************************
- * OWN_DRV8962 : OP_PIN (event, LOCAL | ALWAYS | TAIL)
- * An IPROPI pin over the limit, or nFAULT. Nothing while suspended: coasted
- * already, and the fault line may still be low.
- ******************************************************************************/
+/**
+ * @brief OWN_DRV8962 OP_PIN (event, LOCAL | ALWAYS | TAIL): handles an IPROPI window rise or nFAULT fall; ignored while
+ * suspended (coasted already and fault line may still be low).
+ */
 OP_DECLARE_EVENT(OWN_DRV8962, OP_PIN) {
   if (sys_device_self_suspended()) {
     return NULL;
@@ -346,6 +456,7 @@ OP_DECLARE_EVENT(OWN_DRV8962, OP_PIN) {
 
 /* ---- HBRIDGE contract ---- */
 
+/** @brief CONTRACT_HBRIDGE OP_DRIVE (write): sets signed drive on channel `ch`. */
 OP_DECLARE_WRITE(CONTRACT_HBRIDGE, OP_DRIVE) {
   ERR_TRY(check_channel(c, args->channel));
   ERR_CHECK_RANGE(args->drive, c->topology == DRV8962_TOPOLOGY_2_FULL_BRIDGES ? -SYS_HBRIDGE_DRIVE_MAX : 0,
@@ -353,17 +464,22 @@ OP_DECLARE_WRITE(CONTRACT_HBRIDGE, OP_DRIVE) {
   return chip_drive(c, args->channel, args->drive);
 }
 
+/** @brief CONTRACT_HBRIDGE OP_BRAKE (write): brakes channel `ch` (EN high, IN low). */
 OP_DECLARE_WRITE(CONTRACT_HBRIDGE, OP_BRAKE) {
   ERR_TRY(check_channel(c, args->channel));
   return chip_halt(c, args->channel, true);
 }
 
+/** @brief CONTRACT_HBRIDGE OP_COAST (write): coasts channel `ch` (EN low, IN low). */
 OP_DECLARE_WRITE(CONTRACT_HBRIDGE, OP_COAST) {
   ERR_TRY(check_channel(c, args->channel));
   return chip_halt(c, args->channel, false);
 }
 
-// A channel over its limit is latched here too: the fault line is edge triggered, a read may see it first.
+/**
+ * @brief CONTRACT_HBRIDGE OP_CURRENT (read): samples channel current in mA and latches overcurrent if a read catches
+ * an excursion before the edge-triggered pin does.
+ */
 OP_DECLARE_READ(CONTRACT_HBRIDGE, OP_CURRENT) {
   ERR_TRY(check_channel(c, args->channel));
   int32_t mA = 0;
@@ -376,6 +492,7 @@ OP_DECLARE_READ(CONTRACT_HBRIDGE, OP_CURRENT) {
 
 /* ---- POWER_MONITOR: a channel with every IPROPI pin of its half bridges ---- */
 
+/** @brief CONTRACT_PMON OP_CURRENT (read): reads channel current when all of its half-bridge IPROPI pins are wired. */
 OP_DECLARE_READ(CONTRACT_PMON, OP_CURRENT) {
   bool sensed = args->channel < channel_count(c);
   for (uint8_t b = first_bridge(c, args->channel); sensed && b <= last_bridge(c, args->channel); b++) {
@@ -387,7 +504,13 @@ OP_DECLARE_READ(CONTRACT_PMON, OP_CURRENT) {
   return CMD_REPLY(CONTRACT_PMON, OP_CURRENT, mA);
 }
 
-// POWER_MONITOR needs an IPROPI pin; the other ops are always there.
+/**
+ * @brief Reports whether DRV8962 supports `op`: PMON requires at least one wired IPROPI pin; all other ops are always
+ * present.
+ * @param[in] c  Driver context.
+ * @param[in] op Packed op code.
+ * @return true if supported on this instance.
+ */
 static bool has_op(const drv_t* c, uint16_t op) {
   if ((op >> 8) != MODULE_ID_PMON) {
     return true;
@@ -402,12 +525,16 @@ static bool has_op(const drv_t* c, uint16_t op) {
 
 /* ---- Own ops ---- */
 
+/** @brief OWN_DRV8962 OP_CURRENT_LIMIT (write): updates the chopping limit (VREF) and IPROPI windows. */
 OP_DECLARE_WRITE(OWN_DRV8962, OP_CURRENT_LIMIT) {
   ERR_CHECK_RANGE(args->limit_mA, 0, DRV8962_CURRENT_LIMIT_MAX_MA);
   return set_limit(c, args->limit_mA);
 }
 
-// nSLEEP low for 30 us resets every latch of the chip; only the channel asked for is cleared here, and brakes.
+/**
+ * @brief OWN_DRV8962 OP_CLEAR_FAULT (write): pulses nSLEEP low for 30 us to reset chip latches, clears channel fault
+ * and brakes the channel.
+ */
 OP_DECLARE_WRITE(OWN_DRV8962, OP_CLEAR_FAULT) {
   ERR_TRY(check_channel(c, args->channel));
   if (c->pin[PIN_NSLEEP].locked) {
@@ -421,18 +548,22 @@ OP_DECLARE_WRITE(OWN_DRV8962, OP_CLEAR_FAULT) {
   return chip_halt(c, args->channel, true);
 }
 
+/** @brief OWN_DRV8962 OP_FAULT (read): returns whether `channel` has a latched fault and its reason. */
 OP_DECLARE_READ(OWN_DRV8962, OP_FAULT) {
   ERR_TRY(check_channel(c, args->channel));
   return CMD_REPLY(OWN_DRV8962, OP_FAULT, .fault = c->ch[args->channel].fault, .reason = c->ch[args->channel].reason);
 }
 
+/** @brief OWN_DRV8962 OP_SETTINGS (read): returns live topology, current limit and turn_off_at_ocp flags. */
 OP_DECLARE_READ(OWN_DRV8962, OP_SETTINGS) {
   return CMD_REPLY(OWN_DRV8962, OP_SETTINGS, .topology = c->topology, .current_limit_mA = c->current_limit_mA,
                    .turn_off_at_ocp = c->turn_off_at_ocp);
 }
 
-/* The settings create takes, changed live. A new topology coasts every channel of the old one, forgets their state (a
- * channel number is another bridge now) and brakes every channel of the new one, as create does. */
+/**
+ * @brief OWN_DRV8962 OP_SETTINGS (write): updates live settings; topology change coasts old channels, clears state and
+ * brakes the new channels.
+ */
 OP_DECLARE_WRITE(OWN_DRV8962, OP_SETTINGS) {
   ERR_CHECK_RANGE(args->topology, DRV8962_TOPOLOGY_2_FULL_BRIDGES, DRV8962_TOPOLOGY_4_HALF_BRIDGES);
   ERR_CHECK_RANGE(args->current_limit_mA, 0, DRV8962_CURRENT_LIMIT_MAX_MA);
@@ -450,21 +581,37 @@ OP_DECLARE_WRITE(OWN_DRV8962, OP_SETTINGS) {
 
 /* ---- Lifecycle ---- */
 
-// Every channel braked.
+/** @brief CONTRACT_SYS_DEVICE OP_RESET (write): brakes every channel. */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return halt_all(c, true);
 }
 
-// Every channel coasted, each reached even if another fails; also the last state before REMOVE.
+/**
+ * @brief Suspends the DRV8962 by coasting every channel (also the last state before REMOVE).
+ * @param[in,out] c Driver context.
+ * @return First IO error encountered, or NULL.
+ */
 static err_h suspend(drv_t* c) {
   return halt_all(c, false);
 }
 
-// The channels stay coasted: the next drive engages them.
+/**
+ * @brief Resumes the DRV8962; channels stay coasted until the next OP_DRIVE.
+ * @param[in] c Unused.
+ * @return NULL.
+ */
 static err_h resume(drv_t* c CMD_UNUSED) {
   return NULL;
 }
 
+/**
+ * @brief Creates a DRV8962 driver: claims PWM/EN/IPROPI/nSLEEP/VREF/nFAULT pins, configures limits and brakes all
+ * channels.
+ * @param[in]  id  Device ID.
+ * @param[out] c   Driver context.
+ * @param[in]  cfg Configuration struct.
+ * @return NULL on success, or init error.
+ */
 static err_h create(uint8_t id, drv_t* c, const drv8962_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->topology, DRV8962_TOPOLOGY_2_FULL_BRIDGES, DRV8962_TOPOLOGY_4_HALF_BRIDGES);
   ERR_CHECK(cfg->turn_off_at_ocp <= 1, ERR_BAD_ARG);
@@ -503,6 +650,7 @@ static err_h create(uint8_t id, drv_t* c, const drv8962_cfg_t* cfg) {
                             SYS_IO_INTR_MODE_FALLING_EDGE);
 }
 
+/** @brief Operations supported by DRV8962: reset, HBRIDGE contract, PMON current and OWN_DRV8962 ops. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY_W(CONTRACT_HBRIDGE, OP_DRIVE),  OP_ENTRY_W(CONTRACT_HBRIDGE, OP_BRAKE),

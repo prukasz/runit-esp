@@ -1,3 +1,7 @@
+/**
+ * @file sys_i2c_errors.h
+ * @brief The errors of sys_i2c_contract (MODULE_ID_I2C): the error map and its tags.
+ */
 #pragma once
 
 #include "errors.h"

@@ -1,3 +1,8 @@
+/**
+ * @file vm_screen_adapter.c
+ * @brief The bindings of vm_screen_adapter: the table of values and templates bound to widget properties, the sample
+ * that sends the changed ones as SETs, and the hooks into the VM and the sessions.
+ */
 #include "vm_screen_adapter.h"
 
 #include <stdbool.h>
@@ -20,34 +25,46 @@ ERR_MODULE_DEFINE(MODULE_ID_VM_SCREEN, ERR_VM_SCREEN_MAP)
 
 _Static_assert(CONFIG_VM_SCREEN_BINDS_MAX <= UINT8_MAX, "an error carries it in a u8");
 
-/* A SET as sys_screen's router takes it: [MODULE_ID_SCREEN][write][OP_SET][sys_screen_set_t][the value's bytes]. */
+/** @brief A SET as sys_screen's router takes it: [MODULE_ID_SCREEN][write][OP_SET][sys_screen_set_t]
+ * [the value's bytes]. SET_HEAD is the part before the value. */
 #define SET_HEAD (3u + sizeof(sys_screen_set_t))
 _Static_assert(SET_HEAD + CONFIG_SYS_SCREEN_TEXT_MAX <= CMD_DATA_MAX + 1u, "a SET is one request");
 
+/** @brief A binding: a VM value (or a template) that sets one property of a widget on a board's screen. */
 typedef struct {
-  uint16_t src;              // the VM object, or the template's index (is_template)
-  uint16_t idx;              // the object's element; unused for a template
-  uint8_t board;             // the screen's board: CMD_SRC_SELF this one, else a board of a session
-  uint8_t widget_id;
-  uint8_t prop;
-  uint8_t every       : 1;   // VM_SCREEN_MODE_EVERY, else LATEST
-  uint8_t is_template : 1;   // src is a template's index, else a VM object
-  uint8_t dirty       : 1;   // changed since its last SET went out (set on bind for the initial value)
-  uint8_t waiting     : 1;   // LATEST: its SET is on its way, no other is sent
+  uint16_t src;              /**< The VM object, or the template's index (is_template) */
+  uint16_t idx;              /**< The object's element; unused for a template */
+  uint8_t board;             /**< The screen's board: CMD_SRC_SELF this one, else a board of a session */
+  uint8_t widget_id;         /**< The widget on that screen */
+  uint8_t prop;              /**< sys_screen_prop_e of the widget */
+  uint8_t every       : 1;   /**< VM_SCREEN_MODE_EVERY, else LATEST */
+  uint8_t is_template : 1;   /**< src is a template's index, else a VM object */
+  uint8_t dirty       : 1;   /**< Changed since its last SET went out (set on bind for the initial value) */
+  uint8_t waiting     : 1;   /**< LATEST: its SET is on its way, no other is sent */
 } bind_t;
 
-/* All under the mutex: bound on the router's task, sampled on the VM's, answered on a router task, dropped under the
-   program barrier. */
+/** @brief The bindings. All under vm_screen_mutex: bound on the router's task, sampled on the VM's, answered on a
+ * router task, dropped under the program barrier. */
 static U_PSRAM_BSS bind_t s_binds[CONFIG_VM_SCREEN_BINDS_MAX];
+/** @brief Bindings in use: s_binds[0 .. s_binds_n - 1]. */
 static uint32_t s_binds_n;
-static uint32_t s_unseen_pass;  // the first VM pass whose changes the sample has not seen yet
-static uint32_t s_calls;        // SETs on their way, of every binding; a reset keeps it: every call is answered
+/** @brief The first VM pass whose changes the sample has not seen yet. */
+static uint32_t s_unseen_pass;
+/** @brief SETs on their way, of every binding; a reset keeps it: every call is answered. */
+static uint32_t s_calls;
+/** @brief Guards the bindings and the counters above. */
 U_MUTEX_DEFINE(vm_screen_mutex);
 
 /* ---- bindings -------------------------------------------------------------------------------------------------- */
 
-// Room for one more binding, of `prop` of widget `widget_id` on `board`: no binding sets it yet, the table is not full.
-// Under the mutex.
+/**
+ * @brief Checks there is room for one more binding of `prop` of widget `widget_id` on `board`: no binding sets it yet,
+ * and the table is not full. Under the mutex.
+ * @param board Board of the screen.
+ * @param widget_id Widget ID.
+ * @param prop Property (sys_screen_prop_e).
+ * @return NULL when there is room; ERR_VM_SCREEN_BIND_TAKEN or ERR_VM_SCREEN_BINDS_FULL otherwise.
+ */
 static err_h bind_room(uint8_t board, uint8_t widget_id, uint8_t prop) {
   for (uint32_t i = 0u; i < s_binds_n; i++) {
     const bind_t *b = &s_binds[i];
@@ -108,13 +125,25 @@ void vm_screen_adapter_clear(void) {
 
 /* ---- the sample: on the VM task, at the end of a pass ---------------------------------------------------------- */
 
-// Whether `b`'s source changed since `from`.
+/**
+ * @brief Whether the source of binding `b` changed since VM window `from`.
+ * @param b The binding; a template's source is changed when any of its slots' objects is.
+ * @param from First VM window the sample has not seen yet (vm_obj.h).
+ * @return true when it changed.
+ */
 static bool bind_changed(const bind_t *b, uint32_t from) {
   return b->is_template ? vm_screen_template_changed((uint8_t)b->src, from) : vm_screen_value_changed(b->src, from);
 }
 
-// The property's bytes of `b`'s value, packed as sys_screen takes them (sys_screen_prop_size). False when it has none:
-// no such value, a text for a number or a number for a text, a non-finite or out-of-range float.
+/**
+ * @brief Packs the bytes of binding `b`'s value for its property, as sys_screen takes them (sys_screen_prop_size).
+ * A template always has its text, possibly empty.
+ * @param b The binding.
+ * @param[out] out Receives the bytes: room for CONFIG_SYS_SCREEN_TEXT_MAX.
+ * @param[out] len Receives their count.
+ * @return false when the value has none: no such value, a text for a number or a number for a text, a non-finite
+ * float, or a number outside the u32/i32 range; true otherwise.
+ */
 static bool bind_encode(const bind_t *b, uint8_t *out, uint32_t *len) {
   if (b->is_template) {
     *len = vm_screen_template_render((uint8_t)b->src, out, CONFIG_SYS_SCREEN_TEXT_MAX);
@@ -136,7 +165,7 @@ static bool bind_encode(const bind_t *b, uint8_t *out, uint32_t *len) {
     memcpy(out, data, *len);
     return true;
   }
-  double x;  // a finite float rounded within u32/i32 range, an integer or a bool as it is
+  double x;  // the value as a double (vm_screen_number); outside the u32/i32 range it is refused below
   if (!vm_screen_number(type, data, &x) || x < -2147483648.0 || x >= 4294967296.0) {
     return false;
   }
@@ -148,10 +177,18 @@ static bool bind_encode(const bind_t *b, uint8_t *out, uint32_t *len) {
   return true;
 }
 
-// A SET's answer (`ctx` its binding), on a router task: the binding may send again (what changed meanwhile goes in its
-// next SET). One not OK (refused where it ran, which reports it; lost on the way) leaves the binding dirty: the next
-// pass sends its newest value. One of the program before a reset reaches the new binding at its place early: two SETs
-// of one widget on their way at most, in order.
+/**
+ * @brief A SET's answer, on a router task. The binding may send again (what changed meanwhile goes in its next SET).
+ * One not OK (refused where it ran, which reports it; lost on the way) leaves the binding dirty: the next pass
+ * sends its newest value. One of the program before a reset reaches the new binding at its place early: two SETs of one widget on
+ * their way at most, in order.
+ * @param ctx Index of the binding in s_binds.
+ * @param cmd Unused: the request.
+ * @param status ROUTER_STATUS_OK, or an error.
+ * @param data Unused: the answer's data.
+ * @param len Unused: the answer's data length.
+ * @return NULL.
+ */
 static err_h on_answer(void *ctx, const cmd_req_t *cmd, uint8_t status, const uint8_t *data, uint32_t len) {
   (void)cmd, (void)data, (void)len;
   U_MUTEX_GUARD(vm_screen_mutex);
@@ -164,9 +201,14 @@ static err_h on_answer(void *ctx, const cmd_req_t *cmd, uint8_t status, const ui
   return NULL;
 }
 
-// Sends binding `i`'s value as sys_screen's SET to its board's router, never waited for (its answer can't come before
-// the sample lets the mutex go). False when it can't go now (every call taken, a full queue, no session to its board):
-// it stays dirty, a later pass sends its newest value.
+/**
+ * @brief Sends binding `i`'s value as sys_screen's SET to its board's router, never waited for (its answer can't come
+ * before the sample lets the mutex go).
+ * @param i Index of the binding in s_binds (the answer's context).
+ * @param b The binding.
+ * @return true when sent, or when there is nothing to show (nothing waits); false when it can't go now (every call
+ * taken, a full queue, no session to its board): it stays dirty, and a later pass sends its newest value.
+ */
 static bool send(uint32_t i, bind_t *b) {
   uint8_t req[SET_HEAD + CONFIG_SYS_SCREEN_TEXT_MAX] = {MODULE_ID_SCREEN, CMD_DIR_WRITE, SCREEN_OP_SET};
   const sys_screen_set_t head = {.id = b->widget_id, .prop = b->prop};
@@ -206,8 +248,13 @@ void vm_screen_adapter_sample(void) {
   s_unseen_pass = g_vm_pass;
 }
 
-// A board reached (SESSION_EV_REACHED, the peer the event's source), on the SYS lane's task: its widgets may be new (it
-// started again), so every binding of its screen sends its value at the next pass.
+/**
+ * @brief A board was reached (SESSION_EV_REACHED; the peer is the event's source), on the SYS lane's task. Its widgets
+ * may be new (it started again), so every binding of its screen sends its value at the next pass.
+ * @param event The event; its key's source is the board.
+ * @param ctx Unused.
+ * @return NULL.
+ */
 static err_h on_reached(const sys_event_t *event, void *ctx) {
   (void)ctx;
   U_MUTEX_GUARD(vm_screen_mutex);
@@ -219,8 +266,10 @@ static err_h on_reached(const sys_event_t *event, void *ctx) {
   return NULL;
 }
 
-// Before app_main: the VM's passes and loads (vm_exec_add_hooks) and the boards reached (SESSION_EV_REACHED: their
-// bindings send again).
+/**
+ * @brief Hooks the adapter in before app_main: the VM's passes and loads (vm_exec_add_hooks), and the boards reached
+ * (SESSION_EV_REACHED): their bindings send again.
+ */
 __attribute__((constructor)) static void adapter_start(void) {
   uint16_t handle;
   err_boot(sys_event_subscribe(SESSION_REACHED_FILTER, on_reached, NULL, SYS_EVENT_RUN_QUEUED_SYS, &handle));

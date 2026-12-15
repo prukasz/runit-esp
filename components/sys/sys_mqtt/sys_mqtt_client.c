@@ -1,3 +1,8 @@
+/**
+ * @file sys_mqtt_client.c
+ * @brief The MQTT 3.1.1 client (sys_mqtt_client.h): the packet send and receive paths, the stream decoder, the
+ * packet handlers and Keep-Alive. The transport is injected; the TX path is guarded by a FreeRTOS mutex.
+ */
 #include "sys_mqtt_client.h"
 
 #include <string.h>
@@ -5,17 +10,32 @@
 #include "board_time.h"
 #include "sys_mqtt_codec.h"
 
+/** @brief Wait for the TX mutex [ms]. */
 #define SYS_MQTT_MUTEX_TIMEOUT_MS 1000u
+/** @brief Continuation bit of a Remaining Length byte. */
 #define SYS_MQTT_RL_CONT_BIT 0x80u
+/** @brief Most bytes of a Remaining Length field. */
 #define SYS_MQTT_RL_MAX_BYTES 4u
+/** @brief Return code of a refused subscription in a SUBACK. */
 #define SYS_MQTT_SUBACK_FAIL 0x80u
+/** @brief Length of an UNSUBACK packet: fixed header and packet identifier. */
 #define SYS_MQTT_UNSUBACK_LEN 4u
 
+/**
+ * @brief Whether a transport has both its send and its receive operation.
+ * @param ops The transport operations, may be NULL.
+ * @return true when `ops` is set and has both operations.
+ */
 static bool transport_ops_valid(const sys_mqtt_transport_ops_t *ops)
 {
     return ops != NULL && ops->send != NULL && ops->receive != NULL;
 }
 
+/**
+ * @brief Takes the TX mutex, waiting up to SYS_MQTT_MUTEX_TIMEOUT_MS. The caller gives it back with xSemaphoreGive.
+ * @param self The client.
+ * @return NULL, or ERR_MQTT_MUTEX_TIMEOUT when there is no mutex or it is not taken in time.
+ */
 static err_h lock_tx(sys_mqtt_client_t *self)
 {
     if (self->mutex == NULL ||
@@ -25,6 +45,12 @@ static err_h lock_tx(sys_mqtt_client_t *self)
     return NULL;
 }
 
+/**
+ * @brief Sends the first `frame_len` bytes of tx_buffer through the transport. The caller holds the TX mutex.
+ * @param self      The client.
+ * @param frame_len Length of the frame in bytes.
+ * @return NULL, or ERR_MQTT_TRANSPORT when the transport is not set up or sends another count.
+ */
 static err_h send_tx_frame(sys_mqtt_client_t *self, size_t frame_len)
 {
     if (!transport_ops_valid(self->transport_ops)) {
@@ -38,6 +64,12 @@ static err_h send_tx_frame(sys_mqtt_client_t *self, size_t frame_len)
     return NULL;
 }
 
+/**
+ * @brief Sends the TX frame and, on success, stamps the activity time. A failure moves the client to ERROR.
+ * @param self      The client.
+ * @param frame_len Length of the frame in bytes.
+ * @return NULL, or the transport's error.
+ */
 static err_h send_and_update_activity(sys_mqtt_client_t *self, size_t frame_len)
 {
     err_h err = send_tx_frame(self, frame_len);
@@ -50,6 +82,11 @@ static err_h send_and_update_activity(sys_mqtt_client_t *self, size_t frame_len)
     return NULL;
 }
 
+/**
+ * @brief Advances the packet identifier counter; identifiers run 1..65535 and skip 0.
+ * @param self The client.
+ * @return The new packet identifier.
+ */
 static uint16_t next_packet_id(sys_mqtt_client_t *self)
 {
     self->packet_id_counter++;
@@ -59,6 +96,12 @@ static uint16_t next_packet_id(sys_mqtt_client_t *self)
     return self->packet_id_counter;
 }
 
+/**
+ * @brief Checks that the client and the topic are given and that the client is CONNECTED.
+ * @param self  The client.
+ * @param topic The topic, which must not be NULL.
+ * @return NULL, ERR_MQTT_BAD_ARG for a NULL argument, or ERR_MQTT_NOT_CONNECTED.
+ */
 static err_h validate_connected_topic(const sys_mqtt_client_t *self, const char *topic)
 {
     if (self == NULL || topic == NULL) {
@@ -70,6 +113,15 @@ static err_h validate_connected_topic(const sys_mqtt_client_t *self, const char 
     return NULL;
 }
 
+/**
+ * @brief Checks the arguments of a publish: a payload when `len` is above 0, a connected client, and `len` within the
+ * limit.
+ * @param self    The client.
+ * @param topic   The topic.
+ * @param payload The payload, may be NULL when `len` is 0.
+ * @param len     Payload length in bytes.
+ * @return NULL, ERR_MQTT_BAD_ARG, ERR_MQTT_NOT_CONNECTED, or ERR_MQTT_BUFFER_FULL for `len` above SYS_MQTT_MAX_MSG_SIZE.
+ */
 static err_h validate_publish_args(const sys_mqtt_client_t *self, const char *topic,
                                    const uint8_t *payload, size_t len)
 {
@@ -89,6 +141,10 @@ static err_h validate_publish_args(const sys_mqtt_client_t *self, const char *to
     return NULL;
 }
 
+/**
+ * @brief Sends DISCONNECT on a best-effort basis, for deinit: the send's result is ignored and no mutex is taken.
+ * @param self The client.
+ */
 static void try_send_disconnect(sys_mqtt_client_t *self)
 {
     size_t frame_len = 0u;
@@ -437,6 +493,10 @@ err_h sys_mqtt_client_unsubscribe(sys_mqtt_client_t *self, const char *topic, ui
     return err;
 }
 
+/**
+ * @brief Resets the stream decoder to wait for the type byte of the next frame.
+ * @param self The client.
+ */
 static void parser_reset(sys_mqtt_client_t *self)
 {
     self->parser_state = SYS_MQTT_PARSER_READ_TYPE;
@@ -445,6 +505,12 @@ static void parser_reset(sys_mqtt_client_t *self)
     self->rx_remaining_len = 0u;
 }
 
+/**
+ * @brief Sends a PUBACK for `msg_id` under the TX mutex.
+ * @param self   The client.
+ * @param msg_id The packet identifier to acknowledge.
+ * @return NULL, or the error of the mutex or of the send.
+ */
 static err_h send_puback(sys_mqtt_client_t *self, uint16_t msg_id)
 {
     err_h err = lock_tx(self);
@@ -462,6 +528,12 @@ static err_h send_puback(sys_mqtt_client_t *self, uint16_t msg_id)
     return err;
 }
 
+/**
+ * @brief Sends a PINGREQ under the TX mutex. On success a ping is outstanding and the activity time is `now_ms`.
+ * @param self   The client.
+ * @param now_ms The current time [ms].
+ * @return NULL, or the error of the mutex or of the send (a failed send moves the client to ERROR).
+ */
 static err_h send_pingreq(sys_mqtt_client_t *self, uint32_t now_ms)
 {
     err_h err = lock_tx(self);
@@ -485,6 +557,11 @@ static err_h send_pingreq(sys_mqtt_client_t *self, uint32_t now_ms)
     return err;
 }
 
+/**
+ * @brief Handles a CONNACK: return code 0 makes the session CONNECTED; any other code moves the client to ERROR.
+ * @param self The client.
+ * @return NULL, ERR_MQTT_CONNECT_FAIL for a refused CONNECT, or a parse error.
+ */
 static err_h handle_connack(sys_mqtt_client_t *self)
 {
     uint8_t rc = 0u;
@@ -505,6 +582,11 @@ static err_h handle_connack(sys_mqtt_client_t *self)
     return NULL;
 }
 
+/**
+ * @brief Handles a PUBLISH: a QoS 1 message is acknowledged first, then the message callback runs.
+ * @param self The client.
+ * @return NULL, or the parse error or the PUBACK's error.
+ */
 static err_h handle_publish(sys_mqtt_client_t *self)
 {
     const char *topic = NULL;
@@ -533,6 +615,11 @@ static err_h handle_publish(sys_mqtt_client_t *self)
     return NULL;
 }
 
+/**
+ * @brief Handles a SUBACK: calls the subscribe callback, then reports a refused subscription.
+ * @param self The client.
+ * @return NULL, ERR_MQTT_SUB_FAIL for a refused subscription (0x80), or a parse error.
+ */
 static err_h handle_suback(sys_mqtt_client_t *self)
 {
     uint16_t msg_id = 0u;
@@ -551,6 +638,11 @@ static err_h handle_suback(sys_mqtt_client_t *self)
     return NULL;
 }
 
+/**
+ * @brief Handles a PUBACK: calls the publish callback with its packet identifier.
+ * @param self The client.
+ * @return NULL, or a parse error.
+ */
 static err_h handle_puback(sys_mqtt_client_t *self)
 {
     uint16_t msg_id = 0u;
@@ -565,6 +657,11 @@ static err_h handle_puback(sys_mqtt_client_t *self)
     return NULL;
 }
 
+/**
+ * @brief Handles an UNSUBACK: checks its length and packet identifier, then calls the unsubscribe callback.
+ * @param self The client.
+ * @return NULL, or ERR_MQTT_PROTOCOL for a bad length or a zero packet identifier.
+ */
 static err_h handle_unsuback(sys_mqtt_client_t *self)
 {
     if (self->rx_total_len != SYS_MQTT_UNSUBACK_LEN) {
@@ -613,6 +710,14 @@ MUST_USE err_h sys_mqtt_client_dispatch_packet(sys_mqtt_client_t *self)
     }
 }
 
+/**
+ * @brief Takes one byte of the Remaining Length field. When the field is complete, a frame with no payload is dispatched
+ * at once, and a frame with a payload is read into rx_buffer. A frame longer than rx_buffer is reported and skipped; a
+ * malformed field resets the decoder.
+ * @param self The client.
+ * @param byte The next byte of the field.
+ * @return NULL, or a protocol error (the decoder is reset then).
+ */
 static err_h parser_handle_length(sys_mqtt_client_t *self, uint8_t byte)
 {
     if (self->rx_consumed_len > SYS_MQTT_RL_MAX_BYTES ||
@@ -659,6 +764,12 @@ static err_h parser_handle_length(sys_mqtt_client_t *self, uint8_t byte)
     return NULL;
 }
 
+/**
+ * @brief Feeds one byte to the stream decoder: the type byte, a Remaining Length byte, or a payload byte.
+ * @param self The client.
+ * @param byte The byte.
+ * @return NULL, or the error of the length decoding or of the dispatched frame.
+ */
 static err_h parser_step(sys_mqtt_client_t *self, uint8_t byte)
 {
     if (self->parser_state == SYS_MQTT_PARSER_READ_TYPE) {
@@ -710,6 +821,12 @@ err_h sys_mqtt_client_parser_feed(sys_mqtt_client_t *self, const uint8_t *data, 
     return NULL;
 }
 
+/**
+ * @brief Keep-Alive: when the link has been idle for the keep-alive interval, sends a PINGREQ; when a PINGREQ or the
+ * CONNACK is still outstanding after it, times out. Does nothing when the keep-alive is 0.
+ * @param self The client.
+ * @return NULL, ERR_MQTT_TIMEOUT when the peer did not answer in time, or the error of the PINGREQ.
+ */
 static err_h handle_keepalive(sys_mqtt_client_t *self)
 {
     if (self->keepalive_sec == 0u) {

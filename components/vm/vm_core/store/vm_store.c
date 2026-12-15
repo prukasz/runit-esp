@@ -1,3 +1,7 @@
+/**
+ * @file vm_store.c
+ * @brief The program store: the arena that backs a loaded program and the registries that bind IDs to its items.
+ */
 #include "vm_store.h"
 #include <string.h>
 #include "kconfig/vm_core.h"
@@ -6,23 +10,37 @@
 #include "vm_obj_dyn.h"
 
 
-static uint8_t* s_pool = NULL;  // current program's backing buffer; NULL when nothing is loaded
+/** @brief Backing buffer of the current program; NULL when nothing is loaded. */
+static uint8_t* s_pool = NULL;
 
+/** @brief The store of the loaded program: arena and registries. Zeroed until vm_store_open. */
 vm_store_t g_vm_store = {0};
 
 // Internal DRAM only: no PSRAM on this board, and storage is touched every
 // scan cycle, so a cache-dependent access cost is not wanted anyway.
 #define VM_STORE_HEAP_CAPS (MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)
 
+/**
+ * @brief Points an arena at a buffer and empties it.
+ * @param a        Arena to initialize.
+ * @param mem      Backing buffer (NULL for an empty arena).
+ * @param capacity Buffer size in bytes.
+ */
 static void arena_init(vm_alloc_t* a, void* mem, uint32_t capacity) {
   a->base = (uint8_t*)mem;
   a->capacity = capacity;
   a->offset = 0;
 }
 
-// Bump-carve `size` bytes at a pointer's alignment (4 bytes on the board). Bound is written as
-// `aligned > capacity - size` (not `aligned + size > capacity`) so it can't
-// overflow for a size that came off the wire.
+/**
+ * @brief Bump-carves @p size bytes at the arena's next pointer-aligned offset.
+ *
+ * The bound is written as `aligned > capacity - size` (not `aligned + size > capacity`) so it cannot overflow for a
+ * size that came off the wire.
+ * @param a    Arena to carve from.
+ * @param size Bytes wanted.
+ * @return The carved chunk, or NULL when it does not fit.
+ */
 static void* arena_carve(vm_alloc_t* a, uint32_t size) {
   uint32_t aligned = (a->offset + (uint32_t)(sizeof(void*) - 1u)) & ~(uint32_t)(sizeof(void*) - 1u);
   if (size > a->capacity || aligned > a->capacity - size) {
@@ -97,7 +115,7 @@ err_h vm_store_alloc(void** out, vm_reg_e r, uint16_t id, uint32_t size) {
   *out = NULL;
 
   // id is untrusted (off the wire), so it's validated before any arena is
-  // spent: a rejected program leaves its retry the space it needs.
+  // spent: a rejected id uses no arena, and a retry still has all of it.
   vm_registry_t* g = NULL;
   if (id != VM_ID_NONE) {
     if ((unsigned)r >= VM_REG_CNT) {

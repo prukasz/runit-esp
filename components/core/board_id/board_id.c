@@ -1,7 +1,7 @@
 /**
  * @file board_id.c
- * @brief The board's identity (board_id.h), with no implementation in it: the id through the store, the boot id and the
- * build from this chip's part (internal/board_id_port.h, esp/).
+ * @brief The board's identity (board_id.h): the id and the name through the store; the boot id and the build from this
+ * chip's part (internal/board_id_port.h, esp/).
  */
 
 #include "board_id.h"
@@ -19,28 +19,39 @@
 #define NAMESPACE "board_id"
 #define KEY       "board"
 
-// What the store keeps under KEY: the id and the name in one value, so one write keeps both or neither.
+/** @brief What the store keeps under KEY: the id and the name in one value, so one write keeps both or neither. */
 typedef struct {
   uint8_t id;
   char name[BOARD_NAME_SIZE];
 } stored_t;
 
+/** @brief Guards the id and the name that board_id_apply swaps in, against the readers (board_name). */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
+/** @brief The board's identity as this boot uses it, with the saved id and name waiting for board_id_apply. */
 static struct {
-  uint8_t id;
-  uint8_t saved;  // the store's: the id once board_id_apply takes it
-  char name[BOARD_NAME_SIZE];
-  char saved_name[BOARD_NAME_SIZE];  // the store's: the name once board_id_apply takes it
-  uint32_t boot_id;
-  uint32_t build_id;
+  uint8_t id;                        /**< The id in use */
+  uint8_t saved;                     /**< The id saved to the store, in use once board_id_apply takes it */
+  char name[BOARD_NAME_SIZE];        /**< The name in use */
+  char saved_name[BOARD_NAME_SIZE];  /**< The name saved to the store, in use once board_id_apply takes it */
+  uint32_t boot_id;                  /**< Random, drawn at board_id_init */
+  uint32_t build_id;                 /**< The first 4 bytes of the firmware's ELF SHA-256 */
 } s_board;
 
+/**
+ * @brief Whether `id` is CMD_SRC_NONE or a board's id (CMD_SRC_BOARD_FIRST..CMD_SRC_BOARD_LAST).
+ * @param id The id to check.
+ * @return true when it may be the board's id.
+ */
 static bool id_ok(uint8_t id) {
   return id == CMD_SRC_NONE || (id >= CMD_SRC_BOARD_FIRST && id <= CMD_SRC_BOARD_LAST);
 }
 
-// 1..15 printable ASCII characters, with its NUL inside the buffer.
+/**
+ * @brief Whether `name` is 1..15 printable ASCII characters, NUL-terminated within BOARD_NAME_SIZE bytes.
+ * @param name The name to check; at most BOARD_NAME_SIZE bytes are read.
+ * @return true when it is a name the board may take.
+ */
 static bool name_ok(const char* name) {
   for (uint32_t i = 0; i < BOARD_NAME_SIZE; i++) {
     if (name[i] == '\0') {
@@ -53,6 +64,11 @@ static bool name_ok(const char* name) {
   return false;  // no NUL inside the buffer
 }
 
+/**
+ * @brief Copies a name into a name buffer, cut to BOARD_NAME_SIZE - 1 characters and zero-padded.
+ * @param[out] to   The name buffer, BOARD_NAME_SIZE bytes.
+ * @param[in]  from The name, NUL-terminated.
+ */
 static void name_set(char* to, const char* from) {
   memset(to, 0, BOARD_NAME_SIZE);
   strncpy(to, from, BOARD_NAME_SIZE - 1u);

@@ -1,3 +1,8 @@
+/**
+ * @file vm_event.c
+ * @brief VM event bridge (vm_event.h): wildcard inline listener, queue, per-pass snapshot and overflow accounting.
+ */
+
 #include "vm_event.h"
 #include <string.h>
 #include "kconfig/vm_core.h"
@@ -5,21 +10,30 @@
 #include "sys_device.h"
 #include "utils.h"
 
+/** @brief Lock-free queue carrying vm_event_t items from inline event publishers to the VM task. */
 U_QUEUE_DEFINE(s_vm_event_q, CONFIG_VM_EVENT_DEPTH, sizeof(vm_event_t));
 
+/** @brief Per-pass snapshot, drop counters and active listening flag. */
 static struct {
-  vm_event_t cycle[CONFIG_VM_EVENT_DEPTH];  // this pass's events: VM task only, read lock-free by blocks
-  uint8_t cycle_cnt;
-  volatile uint32_t dropped;      // event task only writes (queue full)
-  volatile uint16_t drop_source;  // event task only writes: the source of the last dropped event
-  uint32_t dropped_reported;      // VM task only
-  bool overflowing;               // VM task only: this run of drops was reported
-  volatile bool wanted;           // the loaded program has an ON_EVENT block (vm_event_listen)
+  vm_event_t cycle[CONFIG_VM_EVENT_DEPTH];  /**< This pass's events: VM task only, read lock-free by blocks */
+  uint8_t cycle_cnt;                        /**< Number of events in cycle[] */
+  volatile uint32_t dropped;                /**< Total dropped events (publisher task writes when queue full) */
+  volatile uint16_t drop_source;            /**< Source ID of the last dropped event */
+  uint32_t dropped_reported;                /**< Snapshot of `dropped` last observed on the VM task */
+  bool overflowing;                         /**< True while in an already-reported drop streak (VM task only) */
+  volatile bool wanted;                     /**< Loaded program contains at least one ON_EVENT block */
 } s_vm_event;
 
-/* The listener (inline: the publisher's task) of the one wildcard subscription: every event goes to the queue, while
-   the program has a block that reads it. Without one nothing is queued, so nothing is dropped and reported either (a
-   safe stop suspends every device: an event each). */
+/**
+ * @brief Inline wildcard subscriber: pushes every event into s_vm_event_q while `wanted` is true.
+ *
+ * When the program has no ON_EVENT block nothing is queued, avoiding spurious overflow reports during safe-state
+ * sweeps that suspend every device.
+ *
+ * @param[in] ev  Published system event.
+ * @param[in] ctx Unused.
+ * @return NULL.
+ */
 static err_h on_event(const sys_event_t* ev, void* ctx) {
   (void)ctx;
   if (!s_vm_event.wanted) {

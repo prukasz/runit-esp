@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_run.c
+ * @brief Runtime half of a block: reporting a bad execution span and claiming one for the walk (vm_block_claim_span).
+ */
 #include "vm_block.h"
 #include "vm_errors.h"
 

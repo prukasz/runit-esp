@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_policy_router.h
+ * @brief The device fault policy router ops (MODULE_ID_POLICY): wire layouts and command table.
+ */
+
 #pragma once
 
 #include <stdint.h>

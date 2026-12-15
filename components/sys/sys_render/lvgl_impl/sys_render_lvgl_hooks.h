@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_lvgl_hooks.h
  * @brief What lv_conf.h hooks into LVGL: the pool's first block and the assert. Defined by
  *        sys_render_lvgl.c. Not tested in TDD.
  */

@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_remote_slot.c
+ * @brief Remote devices in the registry: CREATE_REMOTE (a local ID for a device of another board), the lookups of
+ * remote devices, and the send of a call to the remote hook.
+ */
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -6,7 +12,8 @@
 #include "sys_device_remote_internal.h"
 #include "sys_device_slots_internal.h"
 
-static sys_device_remote_f s_remote;  // set at boot, read without a lock afterwards
+/** @brief The remote hook set at boot (sys_device_set_remote); read without a lock afterwards. */
+static sys_device_remote_f s_remote;
 
 void sys_device_set_remote(sys_device_remote_f fn) {
   s_remote = fn;

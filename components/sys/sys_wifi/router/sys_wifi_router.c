@@ -1,3 +1,7 @@
+/**
+ * @file sys_wifi_router.c
+ * @brief The Wi-Fi station's router handlers: each op reads or changes sys_wifi, and the table registers them.
+ */
 #include "sys_wifi_router.h"
 
 #include <string.h>
@@ -52,6 +56,7 @@ ROUTER_READ(WIFI, OP_SCAN_RESULTS)
   return cmd_reply(out, aps, (uint32_t)(count * sizeof(aps[0])));
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_R(WIFI, OP_STATUS),
     ROUTER_ENTRY(WIFI, OP_CONFIG),

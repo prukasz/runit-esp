@@ -1,3 +1,8 @@
+/**
+ * @file sys_board_router.h
+ * @brief The board profile router ops (MODULE_ID_BOARD): JSON append/erase/info/read wire structs and command table.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -10,7 +15,7 @@
 extern "C" {
 #endif
 
-/* Ops under the root key MODULE_ID_BOARD = 0x27 (SYS_BOARD.MD "Remote"), packed, little-endian; contract_board.json
+/* Ops under the root key MODULE_ID_BOARD = 0x27 (sys_board.md "Remote"), packed, little-endian; contract_board.json
  * names them. Never renumber. The router registers itself (ROUTER_MODULE_REGISTER). */
 
 /** @brief JSON_APPEND args: the data follows */

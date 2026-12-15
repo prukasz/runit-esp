@@ -1,3 +1,8 @@
+/**
+ * @file vm_clock.h
+ * @brief Program clock (vm_clock.c): tracks virtual program time excluding pauses/stops and scaled by slow-motion.
+ */
+
 #pragma once
 #include "board_time.h"
 #include "kconfig/vm_core.h"
@@ -26,7 +31,8 @@
 /** @brief Largest slow-motion factor (vm_clock_set_slowdown). */
 #define VM_CLOCK_SLOWDOWN_MAX 1000
 
-extern uint64_t g_vm_pass_ms;  // Latched pass timestamp in ms of program time
+/** @brief Latched pass timestamp in ms of program time. */
+extern uint64_t g_vm_pass_ms;
 
 /** @brief Microseconds since boot, read live from timer (real time, not program time). */
 static inline uint64_t vm_clock_us(void) {
@@ -47,10 +53,17 @@ void vm_clock_hold_begin(void);
 /** @brief Passes run again: close the hold in progress, if any. */
 void vm_clock_hold_end(void);
 
-/** @brief Time spent waiting inside a pass (block mode waiting for the operator) doesn't count either. */
+/**
+ * @brief Time spent waiting inside a pass (block mode waiting for the operator) doesn't count either.
+ * @param[in] us Duration in microseconds to subtract from program time.
+ */
 void vm_clock_hold_add(uint64_t us);
 
-/** @brief Top of a pass: advance program time and latch g_vm_pass_ms. @p now_us is vm_clock_us(). @p stepped: the operator asked for this pass, time moves by the step. */
+/**
+ * @brief Top of a pass: advance program time and latch g_vm_pass_ms.
+ * @param[in] now_us  Real uptime from vm_clock_us().
+ * @param[in] stepped true if the operator asked for this pass (time advances by step_ms instead of elapsed real time).
+ */
 void vm_clock_pass_start(uint64_t now_us, bool stepped);
 
 /**
@@ -59,18 +72,30 @@ void vm_clock_pass_start(uint64_t now_us, bool stepped);
  * The period of a pass grows @p factor times (a pass every VM_CLOCK_PASS_MS becomes one every VM_CLOCK_PASS_MS x factor)
  * and program time runs @p factor times slower, so a 500 ms timer still spans the same number of
  * passes. 1 = normal speed. Applies at once, survives a program load, and is back to 1 at boot.
- * @return ERR_RANGE when @p factor is outside 1..VM_CLOCK_SLOWDOWN_MAX.
+ * @param[in] factor Slow-motion divisor (1..VM_CLOCK_SLOWDOWN_MAX).
+ * @return ERR_RANGE when @p factor is outside 1..VM_CLOCK_SLOWDOWN_MAX, else NULL.
  */
 MUST_USE err_h vm_clock_set_slowdown(uint16_t factor);
 
-/** @brief Current slow-motion factor (1 = normal speed). */
+/**
+ * @brief Current slow-motion factor (1 = normal speed).
+ * @return Slow-motion factor.
+ */
 uint16_t vm_clock_slowdown(void);
 
 /** @brief Largest step per stepped pass, ms. */
 #define VM_CLOCK_STEP_MS_MAX 60000
 
-/** @brief Program time a stepped pass adds, ms: 0 stands time still while stepping. Default VM_CLOCK_PASS_MS (a pass at full speed). @return ERR_RANGE past VM_CLOCK_STEP_MS_MAX. */
+/**
+ * @brief Program time a stepped pass adds, ms: 0 stands time still while stepping. Default VM_CLOCK_PASS_MS (a pass at
+ * full speed).
+ * @param[in] ms Step duration in milliseconds (0..VM_CLOCK_STEP_MS_MAX).
+ * @return ERR_RANGE past VM_CLOCK_STEP_MS_MAX, else NULL.
+ */
 MUST_USE err_h vm_clock_set_step_ms(uint16_t ms);
 
-/** @brief Current step per stepped pass, ms. */
+/**
+ * @brief Current step per stepped pass, ms.
+ * @return Step duration in milliseconds.
+ */
 uint16_t vm_clock_step_ms(void);

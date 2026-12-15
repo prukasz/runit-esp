@@ -1,3 +1,8 @@
+/**
+ * @file vm_stats.c
+ * @brief Pass statistics and optional profiling implementation (vm_stats.h).
+ */
+
 #include "vm_stats.h"
 #include <stdio.h>
 #include <string.h>
@@ -7,10 +12,10 @@
 #include "vm_clock.h"
 #include "vm_store.h"
 
-/* Written by the pass only, read by STATUS: each a word, read whole. */
+/** @brief Pass counters written by the VM task and read lock-free by STATUS. */
 static struct {
-  volatile uint32_t pass_cnt;
-  volatile uint32_t last_pass_us;
+  volatile uint32_t pass_cnt;      /**< Completed pass count */
+  volatile uint32_t last_pass_us;  /**< Wall duration of last completed pass (us) */
 } s_stats;
 
 uint32_t vm_exec_pass_count(void) {
@@ -28,30 +33,32 @@ void vm_exec_reset_stats(void) {
 
 #if CONFIG_VM_PASS_PROFILE
 
-static const char* TAG = "vm_exec";  // the log lines keep the supervisor's tag
+/** @brief Log tag for pass profiling (matches supervisor tag). */
+static const char* TAG = "vm_exec";
 
+/** @brief Profiling window interval, tracked block limit and top-N slowest count. */
 #define VM_PROFILE_WINDOW_MS  5000
 #define VM_PROFILE_MAX_BLOCKS 64
 #define VM_PROFILE_TOP        4
 
-/* The pass only: one runs at a time, so nothing here needs a lock. */
+/** @brief Single-writer pass profiling accumulators (VM task only, no lock required). */
 static struct {
-  uint64_t pass_start_us;  // 0 = no pass yet
-  uint64_t mark_us;        // end of the last phase
-  uint32_t cycle_us;       // start to start, the last one
+  uint64_t pass_start_us;  /**< Previous pass start timestamp (0 = none yet) */
+  uint64_t mark_us;        /**< Timestamp at end of previous phase */
+  uint32_t cycle_us;       /**< Start-to-start cycle period of last pass (us) */
 
-  uint64_t win_start_us;
-  uint32_t win_passes;
-  uint32_t win_max;
-  uint64_t win_sum;
+  uint64_t win_start_us;   /**< Start of current reporting window (us) */
+  uint32_t win_passes;     /**< Passes completed in current window */
+  uint32_t win_max;        /**< Max pass duration in window (us) */
+  uint64_t win_sum;        /**< Sum of pass durations in window (us) */
 
-  uint32_t ph_sum[VM_PH_COUNT];
-  uint32_t ph_max[VM_PH_COUNT];
-  uint32_t blocks_min;  // 0 = none yet
-  uint32_t blk_sum[VM_PROFILE_MAX_BLOCKS];
-  uint32_t blk_max[VM_PROFILE_MAX_BLOCKS];
-  uint32_t blk_runs[VM_PROFILE_MAX_BLOCKS];
-  uint8_t blk_type[VM_PROFILE_MAX_BLOCKS];
+  uint32_t ph_sum[VM_PH_COUNT];          /**< Sum of phase durations in window (us) */
+  uint32_t ph_max[VM_PH_COUNT];          /**< Max phase duration in window (us) */
+  uint32_t blocks_min;                   /**< Min blocks-phase duration in window (us; 0 = none) */
+  uint32_t blk_sum[VM_PROFILE_MAX_BLOCKS]; /**< Sum of durations per block (us) */
+  uint32_t blk_max[VM_PROFILE_MAX_BLOCKS]; /**< Max duration per block (us) */
+  uint32_t blk_runs[VM_PROFILE_MAX_BLOCKS];/**< Invocation count per block */
+  uint8_t blk_type[VM_PROFILE_MAX_BLOCKS]; /**< Block type ID per block */
 } s_prof;
 
 void vm_stats_pass_begin(uint64_t t0_us) {
@@ -77,8 +84,10 @@ void vm_stats_block(uint16_t idx, uint8_t type, uint32_t us) {
   s_prof.blk_type[idx] = type;
 }
 
-/* Three lines: the blocks alone, the whole pass (events, blocks, telemetry sample, retention), and the slowest blocks
-   by total time in the window, as "#index(type) avg/max us". */
+/**
+ * @brief Logs three summary lines for the finished window: blocks phase, whole pass, and slowest blocks as
+ * `#index(type) avg/max us`.
+ */
 static void log_window(void) {
   const uint32_t n = s_prof.win_passes;
   ESP_LOGI(TAG, "blocks us: min %u max %u avg %u", (unsigned)s_prof.blocks_min, (unsigned)s_prof.ph_max[VM_PH_BLOCKS],
@@ -107,6 +116,10 @@ static void log_window(void) {
   ESP_LOGI(TAG, "slowest avg/max: %s", top);
 }
 
+/**
+ * @brief Accumulates pass duration and logs + resets counters once VM_PROFILE_WINDOW_MS has elapsed.
+ * @param[in] dur_us Completed pass duration in microseconds.
+ */
 static void profile_pass(uint32_t dur_us) {
   const uint64_t now_us = vm_clock_us();
   if (s_prof.win_start_us == 0) s_prof.win_start_us = now_us - dur_us;

@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_supply_id.h
+ * @brief The power mux contract's module ID (MODULE_ID_SUPPLY), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

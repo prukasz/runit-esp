@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_events.h
+ * @brief The events of the device registry (module MODULE_ID_SYS_DEVICE): SUSPENDED, RESUMED, RESET, CREATED, REMOVED.
+ */
+
 #pragma once
 
 #include "sys_device_errors.h"
@@ -26,6 +31,7 @@
  * a listener that keeps state per device keeps the generation of its CREATED and takes a REMOVED only with that
  * generation.
  */
+/** @brief The registry's event table: rows X(P, NAME, code, flags, payload) of the events listed above. */
 #define SYS_DEVICE_EVENTS(X, P)                             \
   X(P, SUSPENDED, 0x01, SYS_EVENT_NOTIFY, {})               \
   X(P, RESUMED,   0x02, SYS_EVENT_NOTIFY, {})               \

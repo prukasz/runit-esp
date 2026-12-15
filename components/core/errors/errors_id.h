@@ -1,3 +1,8 @@
+/**
+ * @file errors_id.h
+ * @brief The module number of the errors stream (module_id.h).
+ */
+
 #pragma once
 
 #include "module_id.h"

@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_latch.c
+ * @brief The LATCH block (VM_BLK_LATCH): a bistable (SR or RS) held level, set by its enable and cleared by RESET.
+ */
 #include "vm_blocks.h"
 
 /*
@@ -18,42 +22,62 @@
  *  held state, so it remains true after a one-pass EN pulse until RESET wins.
  */
 
+/** @brief Which signal wins when the enable and RESET are both true. */
 typedef enum {
-  VM_LATCH_SET_DOMINANT = 0,  // When EN and RESET are both true the output is set
-  VM_LATCH_RESET_DOMINANT = 1,  // When EN and RESET are both true the output is reset
+  VM_LATCH_SET_DOMINANT = 0,  /**< When EN and RESET are both true the output is set */
+  VM_LATCH_RESET_DOMINANT = 1,  /**< When EN and RESET are both true the output is reset */
   VM_LATCH_MODE_CNT = 2,
 } vm_latch_mode_e;
 
-#define VM_LATCH_F_HELD (1u << 0)  // Current ENO state
+/** @brief Bit of the block's flags: the held state (ENO) as of the last pass. */
+#define VM_LATCH_F_HELD (1u << 0)
 
+/** @brief The state of a LATCH block: its mode and its held state. */
 typedef struct __attribute__((aligned(4))) {
-  uint8_t mode;  // Which signal wins when EN and RESET are true
-  uint8_t flags;
-  uint16_t _pad;
+  uint8_t mode;  /**< Which signal wins when EN and RESET are true (vm_latch_mode_e) */
+  uint8_t flags;  /**< VM_LATCH_F_* bits */
+  uint16_t _pad;  /**< Padding to 4 bytes */
 } vm_block_latch_data_t;
 
 _Static_assert(sizeof(vm_block_latch_data_t) == 4, "vm_block_latch_data_t must be 4 bytes");
 #define VM_LATCH_CUSTOM_LEN sizeof(vm_block_latch_data_t)
 
+/** @brief The inputs of the LATCH block. */
 typedef enum vm_in_latch_e {
-  VM_IN_LATCH_RESET = 0,
+  VM_IN_LATCH_RESET = 0,  /**< Clears the held state; unwired reads false */
 } vm_in_latch_e;
 
 #include <string.h>
 
+/**
+ * @brief Load-time check: the mode is a known one.
+ * @param[in] b The block
+ * @return true when the mode is in range
+ */
 static bool vm_verify_latch(vm_block_h b) {
   vm_block_latch_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
   return d.mode < VM_LATCH_MODE_CNT;
 }
 
-/* Pure state transition. */
+/**
+ * @brief The held state after a pass: SR holds when set or held without reset; RS holds when not reset and set or held.
+ * @param[in] mode  The mode, vm_latch_mode_e
+ * @param[in] held  The held state before the pass
+ * @param[in] set   The enable
+ * @param[in] reset RESET
+ * @return The held state after the pass
+ */
 static bool vm_latch_step(uint8_t mode, bool held, bool set, bool reset) {
   return (mode == VM_LATCH_RESET_DOMINANT) ? (!reset && (set || held)) : (set || (held && !reset));
 }
 
-/* EN is Set, not an execution gate. Always read Reset so it works after EN
- * falls. A failed read holds the state and drops ENO for this pass. */
+/**
+ * @brief The LATCH run function: the enable sets the held state, RESET clears it, and ENO shows the held state.
+ * EN is Set, not an execution gate: RESET is always read, so the state holds after EN falls. A failed RESET read
+ * keeps the state and drops ENO for this pass.
+ * @param[in] b The block
+ */
 static void vm_blk_latch(vm_block_h b) {
   vm_block_latch_data_t state;
   memcpy(&state, vm_block_get_custom_data(b), sizeof(state));

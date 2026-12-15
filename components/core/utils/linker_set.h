@@ -1,7 +1,6 @@
-#pragma once
-
-/*
- * A linker set: const entries that sources anywhere in the firmware add, gathered by the linker into one array in
+/**
+ * @file linker_set.h
+ * @brief A linker set: const entries that sources anywhere in the firmware add, gathered by the linker into one array in
  * flash. Nothing runs before app_main and nothing central lists the entries: a driver, a module router or a block type
  * adds its own with LINKER_SET_ITEM, and the one source that owns the set walks it with LINKER_SET_FOREACH.
  *
@@ -13,7 +12,7 @@
  *   [mapping:<set>]           archive: *
  *                             entries: * (<set>_default); <set> -> flash_rodata KEEP() ALIGN(4) SURROUND(<set>)
  *
- * The host tests (MinGW, PE/COFF): no fragments and no start / stop symbols. The entries go into `.rdata$<set>$m`, which
+ * Host builds (MinGW, PE/COFF): no fragments and no start / stop symbols. The entries go into `.rdata$<set>$m`, which
  * the default script sorts between the owner's empty first (`$a`) and last (`$z`) markers.
  *
  * Either way a source that adds an entry is linked whole (WHOLE_ARCHIVE): KEEP() only stops --gc-sections, the linker
@@ -21,25 +20,41 @@
  * its size, and a bigger one may be padded apart by its alignment on the host.
  */
 
+#pragma once
+
 #ifdef _WIN32
+/** @brief The section name of a linker set's part on PE/COFF: `.rdata$<set>$<part>`. */
 #define LINKER_SET__SECTION(set, part) ".rdata$" #set "$" part
+/** @brief Adds an entry to the set: a const object in its section, linked whole (WHOLE_ARCHIVE). */
 #define LINKER_SET_ITEM(set)           __attribute__((section(LINKER_SET__SECTION(set, "m")), used))
+/** @brief Defines the set in its owner's source: the first and last markers the array is found between. */
 #define LINKER_SET_DEFINE(set, type)                                                                  \
   __attribute__((section(LINKER_SET__SECTION(set, "a")), used)) static const type set##__first[0]; \
   __attribute__((section(LINKER_SET__SECTION(set, "z")), used)) static const type set##__last[0]
+/** @brief The first entry of the set on PE/COFF. */
 #define LINKER_SET__BEGIN(set) (set##__first)
+/** @brief The end marker of the set on PE/COFF. */
 #define LINKER_SET__END(set)   (set##__last)
 #else
+/** @brief Adds an entry to the set: a const object in the section `.<set>`, linked whole (WHOLE_ARCHIVE). */
 #define LINKER_SET_ITEM(set)         __attribute__((section("." #set), used))
+/** @brief Defines the set in its owner's source: declares the linker's `_<set>_start` and `_<set>_end` symbols. */
 #define LINKER_SET_DEFINE(set, type) extern const type _##set##_start[], _##set##_end[]
+/** @brief The first entry of the set (the linker's `_<set>_start`). */
 #define LINKER_SET__BEGIN(set)       (_##set##_start)
+/** @brief The end of the set (the linker's `_<set>_end`). */
 #define LINKER_SET__END(set)         (_##set##_end)
 #endif
 
-/* The set as an array: its first entry and how many (in no given order). Only in the source that holds
- * LINKER_SET_DEFINE of the set. The end goes through an empty asm: the two ends are different objects to the compiler,
- * which may not take one from the other. */
+/**
+ * @brief The set as an array: a pointer to its first entry. Only in the source that holds LINKER_SET_DEFINE of the set.
+ */
 #define LINKER_SET_BEGIN(set) (&LINKER_SET__BEGIN(set)[0])
+/**
+ * @brief How many entries the set has (in no given order). Only in the source that holds LINKER_SET_DEFINE of the set.
+ * The end goes through an empty asm: the two ends are different objects to the compiler, which may not take one from
+ * the other.
+ */
 #define LINKER_SET_COUNT(set)                                                                  \
   ({                                                                                           \
     const char* set##__end = (const char*)LINKER_SET__END(set);                                \

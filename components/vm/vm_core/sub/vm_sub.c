@@ -14,15 +14,20 @@
 #include "vm_store.h"
 #include "vm_wire.h"
 
+/**
+ * @file vm_sub.c
+ * @brief Object subscriptions and telemetry: the subscribed objects are walked after each pass, and every change goes
+ * out of the VM's port (vm_sub.h).
+ */
 #define TAG __FILE_NAME__
 
 /* Deepest PTR nesting walked below a subscribed object. */
 #define SUB_MAX_DEPTH 8u
 
-/* Frame header (op, record count): the data of a PUSH out of the port VM_STREAM, [hdr PUSH, MODULE_ID_VM] before it. */
+/* Frame header (op, record count): the data of a PUSH out of the port of MODULE_ID_VM, [hdr PUSH, MODULE_ID_VM] before it. */
 #define SUB_FRAME_HDR_LEN 2u
 /* Value record head (vm_wire_data_t) and describe record without its name
-   (vm_wire_obj_t): the SET_DATA / ADD_OBJECTS layouts. */
+   (vm_wire_obj_t): the DATA / ADD_OBJECTS layouts. */
 #define SUB_VALUE_HDR_LEN sizeof(vm_wire_data_t)
 #define SUB_DESC_HDR_LEN  sizeof(vm_wire_obj_t)
 
@@ -35,7 +40,10 @@
  * stopped), so the scan never sees a half-written list.
  * ------------------------------------------------------------------------- */
 
+/** @brief Guards the staged list (s_list.pending_*) against the interface task. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+
+/** @brief The subscription lists: the staged one and the one the sample scans. */
 static struct {
   uint16_t pending_ids[CONFIG_VM_SUB_MAX_SUBSCRIBERS];  // staged list
   uint16_t pending_count;
@@ -57,7 +65,7 @@ static struct {
  * An entry records what was handed to the stream. With no port linked from it
  * nothing is sampled, so the table keeps what was last sent and a link made
  * later gets every change since. What a linked port loses on its way (a busy
- * line) is not known here: like a watch's entry (SYS_WATCH.MD), it counts as
+ * line) is not known here: like a watch's entry (sys_watch.md), it counts as
  * sent, and the next change sends the object again.
  *
  * Open addressing, linear probing, sized for a load of at most 2/3. Entries
@@ -69,6 +77,7 @@ static struct {
 #define SUB_HEAD_HASH 0x7FFFu
 #define SUB_SEEN      0x8000u /* reached in this pass */
 
+/** @brief One tracking entry: what was last sent for an object. */
 typedef struct {
   vm_obj_h obj;    /* NULL: free slot */
   vm_pass_t from;  /* the window open when its value was last sent (vm_obj_changed_since) */
@@ -76,6 +85,7 @@ typedef struct {
   uint16_t head;   /* hash of the header last described | SUB_SEEN */
 } track_t;
 
+/** @brief The tracking table: open-addressed slots and their count. */
 static struct {
   track_t slots[SUB_SLOTS];
   uint16_t count;
@@ -86,7 +96,7 @@ static struct {
  * Frames
  *
  * Two frames are filled side by side: describe records (ADD_OBJECTS layout, heap
- * objects) and value records (SET_DATA layout). A value frame goes out only after
+ * objects) and value records (DATA layout). A value frame goes out only after
  * every describe queued before it, so the app never gets a value for an object
  * it can't interpret. Static: only one sample runs at a time (the VM task, or
  * the interface task under the program barrier).
@@ -99,6 +109,7 @@ _Static_assert(SUB_FRAME_CAP >= SUB_FRAME_HDR_LEN + SUB_DESC_HDR_LEN + VM_OBJ_NA
                    SUB_FRAME_CAP >= SUB_FRAME_HDR_LEN + SUB_VALUE_HDR_LEN + sizeof(uint64_t),
                "CONFIG_VM_SUB_MAX_FRAME_LEN is too small for one telemetry record");
 
+/** @brief A frame being filled: its bytes, their length, the record count and the op of its PUSH. */
 typedef struct {
   uint8_t buf[CONFIG_VM_SUB_MAX_FRAME_LEN];
   size_t len;
@@ -106,7 +117,15 @@ typedef struct {
   uint8_t packet;
 } sub_frame_t;
 
-/* A slave board's VM telemetry frame: relay up to linked consumers (e.g. the app's BLE session) except where it came from. */
+/**
+ * @brief Relays a telemetry frame that came in from a slave board to the linked consumers (the app's BLE session),
+ * except the port it came from.
+ * @param self Telemetry port.
+ * @param from Port the frame came from.
+ * @param flags Frame flags, passed on.
+ * @param data  Frame bytes.
+ * @param len   Length of @p data in bytes.
+ */
 static void vm_stream_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                          uint32_t len) {
   data_matrix_send_except(self, from, flags, data, len);
@@ -115,11 +134,17 @@ static void vm_stream_in(data_matrix_port_t* self, data_matrix_port_id_t from, u
 /* The telemetry out (and relay in from slave board sessions): its links say where it goes (the app's session). */
 static data_matrix_port_t s_port = {.id = DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_VM), .in = vm_stream_in};
 
+/** @brief The two frames being filled: describe records and value records. */
 static struct {
   sub_frame_t desc;
   sub_frame_t value;
 } s_frames;
 
+/**
+ * @brief Starts an empty frame: the header (op and a zero record count).
+ * @param f      Frame to start.
+ * @param packet Op of the frame (VM_OP_ADD_OBJECTS or VM_OP_DATA).
+ */
 static void frame_init(sub_frame_t* f, uint8_t packet) {
   f->packet = packet;
   f->buf[0] = packet;
@@ -128,6 +153,10 @@ static void frame_init(sub_frame_t* f, uint8_t packet) {
   f->count = 0;
 }
 
+/**
+ * @brief Pushes a frame out of the telemetry port and starts it again. A frame with no records is not sent.
+ * @param f Frame to send.
+ */
 static void frame_send(sub_frame_t* f) {
   if (f->count == 0) return;
   f->buf[1] = f->count;
@@ -142,17 +171,30 @@ static void flush_values(void) {
   frame_send(&s_frames.value);
 }
 
-/* Room for `need` more bytes and one more record in f. */
+/**
+ * @brief Tells whether a record of @p need bytes fits in a frame.
+ * @param f    Frame.
+ * @param need Bytes the record takes, its head included.
+ * @return true when the frame has room for the bytes and one more record.
+ */
 static inline bool frame_fits(const sub_frame_t* f, size_t need) {
   return f->count < UINT8_MAX && f->len + need <= SUB_FRAME_CAP;
 }
 
 /* ---------------------------------------------------------------------------
- * Header hash (FNV-1a): a value's change is the object's window (vm_obj.h)
+ * Header hash (FNV-1a) of the object's shape as the app sees it. A value's
+ * change is tracked by the object's window (vm_obj.h).
  * ------------------------------------------------------------------------- */
 
 #define FNV_INIT 2166136261u
 
+/**
+ * @brief Folds @p n bytes into an FNV-1a hash.
+ * @param h Running hash (FNV_INIT to start).
+ * @param p Bytes.
+ * @param n Number of bytes.
+ * @return The updated hash.
+ */
 static inline uint32_t fnv(uint32_t h, const uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; i++) {
     h = (h ^ p[i]) * 16777619u;
@@ -160,7 +202,11 @@ static inline uint32_t fnv(uint32_t h, const uint8_t* p, size_t n) {
   return h;
 }
 
-/* Header as the app sees it: type, size, name. The flags are not part of it. */
+/**
+ * @brief Hashes an object's header as the app sees it: type, size and name. The flags are not part of it.
+ * @param o Object.
+ * @return The hash, in SUB_HEAD_HASH's range.
+ */
 static uint16_t head_hash(vm_obj_h o) {
   uint8_t shape[4] = {(uint8_t)o->head.payload_size, (uint8_t)(o->head.payload_size >> 8), o->head.d.obj_t,
                       o->head.f.tagged ? o->head.d.name_size : 0};
@@ -173,19 +219,33 @@ static uint16_t head_hash(vm_obj_h o) {
  * Tracking table operations
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Returns the home slot of an object in the tracking table (multiplicative hash of its handle).
+ * @param o Object handle.
+ * @return Slot index in [0, SUB_SLOTS).
+ */
 static inline uint32_t slot_of(vm_obj_h o) {
   uint32_t k = (uint32_t)(uintptr_t)o >> 2;
   return (k * 2654435761u) % SUB_SLOTS;
 }
 
+/**
+ * @brief Empties the tracking table.
+ */
 static void track_clear(void) {
   memset(s_track.slots, 0, sizeof(s_track.slots));
   s_track.count = 0;
   s_track.full_reported = false;
 }
 
-/* The entry for o, created if missing. *is_new tells the caller nothing has
-   been sent for it yet. NULL when the table is full. */
+/**
+ * @brief Returns the tracking entry of an object, creating it when missing.
+ *
+ * A heap handle can be freed and reused, so an entry whose cached ID no longer matches the handle is re-keyed.
+ * @param o      Object handle.
+ * @param[out] is_new Set true when nothing has been sent for the object yet (new entry, or a re-keyed one).
+ * @return The entry, or NULL when the table is full (ERR_FULL is reported once, until the table is cleared).
+ */
 static track_t* track_get(vm_obj_h o, bool* is_new) {
   uint32_t i = slot_of(o);
   while (s_track.slots[i].obj) {
@@ -216,7 +276,11 @@ static track_t* track_get(vm_obj_h o, bool* is_new) {
   return &s_track.slots[i];
 }
 
-/* Wire ID of an object, from its entry when it has one. */
+/**
+ * @brief Returns the wire ID of an object, from its tracking entry when it has one.
+ * @param o Object handle, or NULL.
+ * @return The wire ID, or VM_ID_NONE for NULL.
+ */
 static uint16_t wire_id(vm_obj_h o) {
   if (!o) return VM_ID_NONE;
   uint32_t i = slot_of(o);
@@ -227,8 +291,11 @@ static uint16_t wire_id(vm_obj_h o) {
   return vm_obj_get_id(o);
 }
 
-/* Drop entries not reached in this pass; clear the seen mark on the rest.
-   Backward-shift deletion keeps every probe chain intact without tombstones. */
+/**
+ * @brief Drops the entries not reached in this pass and clears the seen mark on the rest.
+ *
+ * Backward-shift deletion keeps every probe chain intact without tombstones.
+ */
 static void track_sweep(void) {
   for (uint32_t i = 0; i < SUB_SLOTS;) {
     if (!s_track.slots[i].obj) {
@@ -263,8 +330,13 @@ static void track_sweep(void) {
  * Records
  * ------------------------------------------------------------------------- */
 
-/* Describe record: vm_wire_obj_t, then the name. Same layout as an ADD_OBJECTS
-   record, so the app parses both with one decoder. */
+/**
+ * @brief Appends a describe record (vm_wire_obj_t, then the name) to the describe frame.
+ *
+ * Same layout as an ADD_OBJECTS record, so the app parses both with one decoder.
+ * @param t Tracking entry of the object (its wire ID).
+ * @param o Object.
+ */
 static void emit_describe(const track_t* t, vm_obj_h o) {
   uint16_t id = t->id;
   uint8_t name_len = o->head.f.tagged ? o->head.d.name_size : 0;
@@ -279,9 +351,14 @@ static void emit_describe(const track_t* t, vm_obj_h o) {
   s_frames.desc.count++;
 }
 
-/* Value records: vm_wire_data_t, then the data. An object larger than a frame
-   goes out in several records; start_idx counts elements (a PTR element is its
-   child's u16 ID). */
+/**
+ * @brief Appends the value of an object to the value frame, in as many records as the frame needs.
+ *
+ * A record is vm_wire_data_t, then the data. An object larger than a frame goes out in several records; start_idx counts
+ * elements (a PTR element is its child's u16 ID).
+ * @param t Tracking entry of the object (its wire ID).
+ * @param o Object.
+ */
 static void emit_value(const track_t* t, vm_obj_h o) {
   uint16_t id = t->id;
   bool is_ptr = (vm_obj_t_e)o->head.d.obj_t == VM_OBJ_PTR;
@@ -324,6 +401,11 @@ static void emit_value(const track_t* t, vm_obj_h o) {
  * object is visited once per pass however many subscriptions reach it.
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Walks an object and its PTR children (post-order) and sends what changed since its last value.
+ * @param o     Object to walk, or NULL.
+ * @param depth Nesting depth below the subscribed object; objects deeper than SUB_MAX_DEPTH are skipped.
+ */
 static void walk(vm_obj_h o, uint8_t depth) {
   if (!o || depth > SUB_MAX_DEPTH) return;
 
@@ -361,8 +443,11 @@ static void walk(vm_obj_h o, uint8_t depth) {
   }
 }
 
-/* Take over a list staged by vm_sub_subscribe(). Every object is sent in full
-   at the next sample (the table starts empty). */
+/**
+ * @brief Takes over the list staged by vm_sub_subscribe().
+ *
+ * Every object is sent in full at the next sample (the table starts empty).
+ */
 static void take_pending(void) {
   portENTER_CRITICAL(&s_mux);
   bool pending = s_list.pending;
@@ -375,7 +460,11 @@ static void take_pending(void) {
   if (pending) track_clear();
 }
 
-/* Nothing is sampled with no port linked from the stream: the table keeps what was last sent. */
+/**
+ * @brief Samples the subscribed objects and sends the changes.
+ *
+ * Nothing is sampled with no port linked from the stream: the table keeps what was last sent.
+ */
 static void sample(void) {
   if (s_list.sub_count == 0 || !data_matrix_linked(&s_port)) return;
 

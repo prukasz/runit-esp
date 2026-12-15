@@ -1,3 +1,8 @@
+/**
+ * @file sys_uart_id.h
+ * @brief The number of the sys_uart_contract module (module_id.h): MODULE_ID_UART, the module of its errors and the UART
+ * contract's ID.
+ */
 #pragma once
 
 #include "module_id.h"

@@ -1,14 +1,6 @@
-#pragma once
-
-#include <stdbool.h>
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
- * @brief The board's timers: one place that runs code later or every so often (TIMER.MD). Everything that needs a
+ * @file board_timer.h
+ * @brief The board's timers: one place that runs code later or every so often (timer.md). Everything that needs a
  * timer (a driver's ramp or poll, a module's timeout) takes one here, never an esp_timer or a FreeRTOS timer of its
  * own, so the platform under it is swapped in one place (the host tests run it on their FreeRTOS stand-ins).
  *
@@ -25,19 +17,29 @@ extern "C" {
  * Any task, not an ISR.
  */
 
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** @brief The step of the timers that count time in steps (a call's timeout, a session's ping, a ramp), in ms. */
 #define BOARD_TIMER_STEP_MS 10u
 
+/** @brief A timer's callback: runs in the timers' task with the ctx given to board_timer_init. */
 typedef void (*board_timer_f)(void* ctx);
 
 /** @brief A timer: in its owner's struct, set up by board_timer_init(); its fields are the module's. */
 typedef struct board_timer_s {
-  struct board_timer_s* next;  // in the running list
-  board_timer_f fn;
-  void* ctx;
-  uint32_t period;             // ticks; 0: once
-  uint32_t due;                // tick when it runs next
-  bool running;
+  struct board_timer_s* next;  /**< The next timer in the running list (the board's own) */
+  board_timer_f fn;            /**< The callback */
+  void* ctx;                   /**< Given to fn */
+  uint32_t period;             /**< Ticks between runs; 0: once */
+  uint32_t due;               /**< The tick when it runs next */
+  bool running;                /**< In the running list */
 } board_timer_t;
 
 /** @brief A stopped timer as a static initializer, the same as board_timer_init: `static board_timer_t t = BOARD_TIMER(fn, NULL);` */

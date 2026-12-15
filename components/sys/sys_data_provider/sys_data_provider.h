@@ -1,12 +1,12 @@
-#pragma once
-
 /**
  * @file sys_data_provider.h
- * @brief The board's providers (SYS_DATA_PROVIDER.MD): the ways bytes leave and enter (a UART, a BLE link, the
+ * @brief The board's providers (sys_data_provider.md): the ways bytes leave and enter (a UART, a BLE link, the
  * console), each one a stream port of the data matrix. Its control plane is the router only (root key
  * MODULE_ID_PROVIDER 0x2B, contract_provider.json); in C there is only the boot's CREATE of the board's own providers
  * and a provider's state.
  */
+
+#pragma once
 
 #include <stdint.h>
 
@@ -28,14 +28,14 @@ typedef enum {
   SYS_DATA_PROVIDER_TYPE_BLE_CENTRAL = 5,  //@alias Bluetooth LE (central) @description Outgoing BLE link to another board
 } sys_data_provider_type_e;
 
-/* No provider (the id of a call that names none, e.g. LIST). */
+/** @brief No provider (the id of a call that names none, e.g. LIST). */
 //#ref-defines provider_id @alias Provider id @prefix SYS_DATA_PROVIDER_ID_
 #define SYS_DATA_PROVIDER_ID_NONE 0xFFu  //@alias None @description The id of a call that names no provider (LIST)
 
-/* CREATE's [flags u8]. SYSTEM: the board's own provider, it can't be removed. */
+/** @brief CREATE's [flags u8]. SYSTEM: the board's own provider, it can't be removed. */
 #define SYS_DATA_PROVIDER_CREATE_SYSTEM 0x01u
 
-/* Provider state bits (filled by the driver inside create() and sys_data_provider_set_up()). */
+/** @brief Provider state bits (filled by the driver inside create() and sys_data_provider_set_up()). */
 //#ref-defines prov_state @alias Provider state @prefix SYS_DATA_PROVIDER_STATE_
 #define SYS_DATA_PROVIDER_STATE_SYSTEM (1u << 0)  //@alias System @description The board's own: not removed
 #define SYS_DATA_PROVIDER_STATE_WIRED  (1u << 1)  //@alias Wired @description Connection realised by cable - low latency

@@ -1,7 +1,8 @@
 /**
- * @file
- * @brief What each widget type has and what each property takes (sys_screen_props.h): the tables sys_screen checks a
- *        set by, and the byte size of a property's value for whoever packs one (sys_screen_prop_size).
+ * @file sys_screen_props.c
+ * @brief What each widget type has and what each property takes (sys_screen_props.h): the tables
+ *        sys_screen checks a set by, and the byte size of a property's value for whoever packs one
+ *        (sys_screen_prop_size).
  */
 #include "sys_screen_props.h"
 
@@ -32,8 +33,10 @@ const uint16_t sys_screen_type_props[SYS_SCREEN_TYPE_LAST + 1] = {
                                   P(INDICATOR_COLOR),
 };
 
-/** @brief The properties, by sys_screen_prop_e: a new one is a row here, its bit in the types that have it and a case
- *  of the engine's set */
+/**
+ * @brief The properties, by sys_screen_prop_e: a new one is a row here, its bit in the types that have it
+ * and a case of the engine's set.
+ */
 const sys_screen_prop_def_t sys_screen_props[SYS_SCREEN_PROP_LAST + 1] = {
     [SYS_SCREEN_PROP_X]               = {.size = 2u},
     [SYS_SCREEN_PROP_Y]               = {.size = 2u},

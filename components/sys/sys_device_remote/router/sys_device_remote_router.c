@@ -1,8 +1,14 @@
+/**
+ * @file sys_device_remote_router.c
+ * @brief The command router of the remote devices module: SUBSCRIBE and UNSUBSCRIBE of a device of this board, the
+ * subscriber being the sender of the command.
+ */
+
 #include "sys_device_remote_router.h"
 
 #include "router_queue.h"
 
-// The subscriber is who sent the command: no peer names another.
+/* The subscriber is who sent the command: no peer names another. */
 ROUTER_WRITE(REMOTE, OP_SUBSCRIBE) {
   const cmd_req_t* origin = router_origin();
   ERR_CHECK(origin != NULL, ERR_BAD_ARG);
@@ -16,6 +22,7 @@ ROUTER_WRITE(REMOTE, OP_UNSUBSCRIBE) {
   return NULL;
 }
 
+/** @brief The router's ops: SUBSCRIBE and UNSUBSCRIBE, both writes. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(REMOTE, OP_SUBSCRIBE),
     ROUTER_ENTRY_W(REMOTE, OP_UNSUBSCRIBE),

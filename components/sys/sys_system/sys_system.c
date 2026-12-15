@@ -1,3 +1,8 @@
+/**
+ * @file sys_system.c
+ * @brief System state, safe-state transitions, dead-man handling, time broadcast and delayed restart (sys_system.h).
+ */
+
 #include "sys_system.h"
 
 #include <string.h>
@@ -15,18 +20,21 @@
 #include "sys_system_events.h"
 #include "sys_system_router.h"
 
+/** @brief Log tag for system state changes. */
 #define TAG __FILE_NAME__
 
-#define RESTART_DELAY_MS 100u  // lets the answer leave before the restart
+/** @brief Delay before esp_restart() so the RESTART command reply can leave first. */
+#define RESTART_DELAY_MS 100u
 
+/** @brief System runtime state: pending safe-state reasons, timers and last safe-state entry. */
 static struct {
-  uint32_t pending;              // bit per sys_safe_reason_e waiting for the urgent task
-  board_timer_t time_timer;      // this board's clock on every open session
-  board_timer_t restart_timer;   // RESTART, once
+  uint32_t pending;              /**< Bitmask per sys_safe_reason_e waiting for the urgent task */
+  board_timer_t time_timer;      /**< Periodic timer broadcasting this board's clock on open board sessions */
+  board_timer_t restart_timer;   /**< One-shot timer for delayed RESTART */
   /* The safe state as noted for SAFE: the reason of the last entry (0 = not in it) and its tick. Single words, a torn
    * pair only skews the age by one entry. */
-  volatile uint8_t safe_reason;
-  volatile TickType_t safe_since;
+  volatile uint8_t safe_reason;  /**< sys_safe_reason_e of the active safe state, or 0 */
+  volatile TickType_t safe_since;/**< Tick when safe state was entered */
 } s_sys;
 
 /* ----------------------------------------------------------------------------
@@ -58,18 +66,23 @@ void sys_system_safe_state_get(uint8_t* reason, uint32_t* for_ms) {
 }
 
 /* ----------------------------------------------------------------------------
- * Dead-man: the end of a session that has it on (SYS_SESSION.MD "The dead-man"). Its end only notes the
+ * Dead-man: the end of a session that has it on (sys_session.md "The dead-man"). Its end only notes the
  * reason and runs on_urgent on the router's urgent task (router_run_urgent: the sweep takes every device's lock),
  * which enters the safe state.
  * ------------------------------------------------------------------------- */
 
 static void on_urgent(void);
 
+/**
+ * @brief Records a pending safe-state reason and schedules on_urgent() on the router's urgent task.
+ * @param[in] reason Safe-state reason to trigger.
+ */
 static void trigger(sys_safe_reason_e reason) {
   __atomic_fetch_or(&s_sys.pending, 1u << reason, __ATOMIC_RELAXED);
   err_report(router_run_urgent(on_urgent));
 }
 
+/** @brief Urgent-task callback: enters the safe state for any pending dead-man trigger. */
 static void on_urgent(void) {
   const uint32_t pending = __atomic_exchange_n(&s_sys.pending, 0u, __ATOMIC_RELAXED);
   if (pending & (1u << SYS_SAFE_DEADMAN)) {
@@ -77,7 +90,13 @@ static void on_urgent(void) {
   }
 }
 
-// A command for every open board session except `except`: never answered.
+/**
+ * @brief Broadcasts a fire-and-forget command to every open board session except `except`.
+ * @param[in] req    Encoded command frame.
+ * @param[in] len    Frame length in bytes.
+ * @param[in] flags  Router flags (e.g., ROUTER_FLAG_URGENT).
+ * @param[in] except Peer source ID to skip, or CMD_SRC_NONE.
+ */
 static void broadcast(const uint8_t* req, uint32_t len, uint8_t flags, uint8_t except) {
   err_report(sys_session_broadcast_except((cmd_in_t){req, len}, flags, except));
 }
@@ -96,12 +115,21 @@ void sys_system_broadcast_time(void) {
   sys_system_broadcast_time_except(CMD_SRC_NONE);
 }
 
+/**
+ * @brief Periodic timer callback: broadcasts this board's wall-clock time to open board sessions.
+ * @param[in] arg Unused.
+ */
 static void on_time_tick(void* arg) {
   (void)arg;
   sys_system_broadcast_time();
 }
 
-// A session opened (SESSION_EV_REACHED): a board that has just come up takes this board's time.
+/**
+ * @brief Event callback for SESSION_EV_REACHED: broadcasts current wall-clock time when a board session comes up.
+ * @param[in] event Session event.
+ * @param[in] ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_reached(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t peer = (uint8_t)event->key.source;
@@ -111,8 +139,12 @@ static err_h on_reached(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// A session gone (SESSION_EV_GONE): one with the safety flag ended, by silence or its link lost. The safe state, and
-// every other open board session is told to stop.
+/**
+ * @brief Event callback for SESSION_EV_GONE: enters safe state and broadcasts urgent STOP when a safety session ends.
+ * @param[in] event Session event.
+ * @param[in] ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_gone(const sys_event_t* event, void* ctx) {
   (void)ctx;
   if (SYS_EVENT_DATA(event, SESSION_EV_GONE)->safety != 0u) {
@@ -127,6 +159,10 @@ static err_h on_gone(const sys_event_t* event, void* ctx) {
  * Restart, init
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief One-shot timer callback: restarts the chip via esp_restart().
+ * @param[in] arg Unused.
+ */
 static void restart_now(void* arg) {
   (void)arg;
   esp_restart();
@@ -136,7 +172,7 @@ void sys_system_restart_later(void) {
   board_timer_once(&s_sys.restart_timer, RESTART_DELAY_MS);
 }
 
-// Before app_main: the sessions' ends and openings it answers, the restart's timer and the time broadcast's.
+/** @brief Constructor: subscribes to session events and starts the time-broadcast and restart timers before app_main. */
 __attribute__((constructor)) static void system_start(void) {
   uint16_t handle = 0;
   err_boot(sys_event_subscribe(SESSION_GONE_FILTER, on_gone, NULL, SYS_EVENT_RUN_INLINE, &handle));

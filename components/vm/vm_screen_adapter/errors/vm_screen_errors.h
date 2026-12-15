@@ -1,3 +1,7 @@
+/**
+ * @file vm_screen_errors.h
+ * @brief The error table of vm_screen_adapter (ERR_VM_SCREEN_MAP, module MODULE_ID_VM_SCREEN).
+ */
 #pragma once
 
 #include "errors.h"
@@ -6,6 +10,7 @@
 /* Errors of vm_screen_adapter (MODULE_ID_VM_SCREEN): a binding's widget (`widget_id`, an ID of sys_screen) and the
  * widget's property (`prop`, sys_screen_prop_e). */
 
+/** @brief The error table of vm_screen_adapter (MODULE_ID_VM_SCREEN): one X row per error with its payload fields. */
 #define ERR_VM_SCREEN_MAP(X, M)                                                                                                                                                   \
   X(M, ERR_VM_SCREEN_BINDS_FULL, 1, ERR_SEV_MEDIUM, { uint8_t widget_id; uint8_t max; }) /* every binding is taken */                                                              \
   X(M, ERR_VM_SCREEN_BIND_TAKEN, 2, ERR_SEV_MEDIUM, { uint8_t widget_id; uint8_t prop; /*@enum-ref sys_screen_prop_e*/ }) /* the property is set by another binding */           \
@@ -13,6 +18,6 @@
 \
   X(M, ERR_VM_SCREEN_MODE,           5, ERR_SEV_MEDIUM, { uint8_t widget_id; uint8_t mode; /*@enum-ref vm_screen_mode_e*/ })  /* not a vm_screen_mode_e */ \
   X(M, ERR_VM_SCREEN_TEMPLATE,       6, ERR_SEV_MEDIUM, { uint8_t widget_id; })                                               /* malformed text template */ \
-  X(M, ERR_VM_SCREEN_TEMPLATES_FULL, 7, ERR_SEV_MEDIUM, { uint8_t widget_id; uint8_t max; })                                  /* every template slot is taken */
+  X(M, ERR_VM_SCREEN_TEMPLATES_FULL, 7, ERR_SEV_MEDIUM, { uint8_t widget_id; uint8_t max; })                                  /* every template is taken */
 
 ERR_TAGS_DECLARE(MODULE_ID_VM_SCREEN, ERR_VM_SCREEN_MAP)

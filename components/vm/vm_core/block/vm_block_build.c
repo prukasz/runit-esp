@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_build.c
+ * @brief Block construction at load: resolves a block's wiring IDs to pointers, allocates the block and checks its shape.
+ */
 #include "vm_block_build.h"
 #include <string.h>
 #include "kconfig/vm_core.h"
@@ -5,7 +9,12 @@
 #include "vm_blocks.h"
 #include "vm_exec.h"
 
-// The pin counts, the required pins and the private-state size against the type, then the type's own check.
+/**
+ * @brief Checks a built block against its type: pin counts, required pins, private state size, then the type's check.
+ * @param b    Block built by vm_block_create.
+ * @param type Palette entry of the block's type.
+ * @return true when the shape is valid.
+ */
 static bool shape_valid(vm_block_h b, const vm_block_type_t* type) {
   if (b->cfg.in_cnt > type->max_in || b->cfg.q_cnt < type->min_q || b->cfg.q_cnt > type->max_q) return false;
   if (b->cfg.en_cnt < type->min_en || b->cfg.custom_len < type->state_len) return false;
@@ -36,7 +45,7 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
   /* Everything is resolved before anything is allocated, so a block that names a missing
      accessor never gets built. A failure here (or in the check below) is not rolled back: the loader
      aborts the whole load (vm_loader_abort) and the program is discarded. */
-  /* NO_ID on an input means the pin is deliberately unwired -- the block uses
+  /* VM_ID_NONE on an input means the pin is deliberately unwired -- the block uses
      its own constant. Any other id must resolve. */
   for (uint8_t i = 0; i < cfg->in_cnt; i++) {
     if (cfg->in_acc_ids[i] == VM_ID_NONE) continue;
@@ -51,7 +60,7 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
   }
 
   /* Every enable source must resolve. Absence is spelled by en_cnt == 0, not
-     by a NO_ID entry: a listed source that does not resolve is a malformed
+     by a VM_ID_NONE entry: a listed source that does not resolve is a malformed
      program, exactly like an unwired numbered pin. */
   for (uint8_t i = 0; i < cfg->en_cnt; i++) {
     if (!vm_accessor_get_by_id(cfg->en_acc_ids[i])) {
@@ -63,7 +72,7 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
     return ERR_NEW(ERR_VM_BLK_BAD_SHAPE, .blk_id = cfg->block_idx, .in_cnt = cfg->in_cnt, .q_cnt = cfg->q_cnt);
   }
 
-  /* ENO stays optional, and is the one place NO_ID is still meaningful. */
+  /* ENO stays optional, and is the one place VM_ID_NONE is still meaningful. */
   vm_obj_h eno = NULL;
   if (cfg->eno_obj_id != VM_ID_NONE) {
     eno = vm_obj_get_by_id(cfg->eno_obj_id);
@@ -73,9 +82,9 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
   }
 
   /* Several blocks may write one object (the last in execution order wins). usr_protected on an output comes from
-     the object upload (block-owned objects carry it, a user variable does not); the ENO object is always claimed
-     below. A block naming one object twice among its own outputs and ENO is refused: its two writes would be the
-     same pass's, ordered by nothing. */
+     the object upload (block-owned objects carry it, a user variable does not); the ENO object is claimed below,
+     once the block is accepted. A block naming one object twice among its own outputs and ENO is refused: its two
+     writes would be the same pass's, ordered by nothing. */
   for (uint8_t i = 0; i < cfg->q_cnt; i++) {
     bool taken = false;
     for (uint8_t j = 0; j < i && !taken; j++) taken = cfg->out_obj_ids[j] == cfg->out_obj_ids[i];
@@ -110,7 +119,7 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
      the invalid-id failure mode from every later access. */
   const vm_accessor_t** ins = vm_block_get_inputs(b);
   for (uint8_t i = 0; i < cfg->in_cnt; i++) {
-    // NO_ID stays NULL: the pin exists, nothing is wired to it
+    // VM_ID_NONE stays NULL: the pin exists, nothing is wired to it
     ins[i] = (cfg->in_acc_ids[i] == VM_ID_NONE) ? NULL : vm_accessor_get_by_id(cfg->in_acc_ids[i]);
   }
 
@@ -124,8 +133,8 @@ err_h vm_block_create(vm_block_h* out, uint16_t id, const vm_block_cfg_t* cfg) {
     memcpy(vm_block_get_custom_data(b), cfg->custom_data, cfg->custom_len);
   }
 
-  /* The type's own check needs the built block. A rejected block stays bound but its outputs are
-     not claimed below, and the load is aborted, so it never runs. */
+  /* The type's own check needs the built block. A rejected block stays bound but its ENO is not
+     claimed below, and the load is aborted, so it never runs. */
   if (!shape_valid(b, type)) {
     return ERR_NEW(ERR_VM_BLK_BAD_SHAPE, .blk_id = cfg->block_idx, .in_cnt = cfg->in_cnt, .q_cnt = cfg->q_cnt);
   }

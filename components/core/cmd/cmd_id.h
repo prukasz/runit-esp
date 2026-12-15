@@ -1,3 +1,8 @@
+/**
+ * @file cmd_id.h
+ * @brief The module number of the command frames (module_id.h).
+ */
+
 #pragma once
 
 #include "module_id.h"

@@ -1,8 +1,6 @@
-#pragma once
-
 /**
  * @file data_matrix.h
- * @brief The data matrix: the switch that links ports (DATA_MATRIX.MD). A minimal, synchronous implementation: a
+ * @brief The data matrix: the switch that links ports (data_matrix.md). A minimal, synchronous implementation: a
  * table of ports and their links and the calls that hand a packet on, on the sender's task; no role, no session, no
  * tag, no format, no queue, no task, no waiting.
  *
@@ -33,8 +31,8 @@
  * runs on the sender's task. The one wait: a provider's `in` waits for room on its line, at most its driver's bound,
  * when the sender did not say CMD_SEND_NOWAIT. Sends only from a task, never from an ISR; a packet with no link is
  * dropped. The switch does not wait for sends in flight, so the port's memory and its `in` stay valid after it is
- * unregistered (a send that took it before may still call it): an owner never frees a registered port. Its owner stops sending
- * before the port is unregistered. The order in which the targets of one port get a packet is no promise.
+ * unregistered (a send that took it before may still call it). An owner never frees a registered port: it stops sending
+ * before it unregisters the port. The order in which the targets of one port get a packet is no promise.
  *
  * A send inside an `in`: a provider's `in` never sends, so every chain ends at a provider. A session's `in` sends on
  * at once (from its provider out of a sub-port, into a sub-port out to its provider); a module's `in` may pass on
@@ -42,6 +40,8 @@
  * in their `in` are linked with sessions' sub-ports and providers only, never with each other: so no chain is a cycle,
  * and the switch checks none.
  */
+
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -74,6 +74,7 @@ typedef uint16_t data_matrix_port_id_t;
 /** @brief The struct a port is embedded in, from the port: `type` is the owner's struct, `member` the port's field. */
 #define DATA_MATRIX_OWNER(self, type, member) ((type*)(void*)((char*)(self) - offsetof(type, member)))
 
+/** @brief A port: the switch's handle on an embedded data_matrix_port (see data_matrix_port below). */
 typedef struct data_matrix_port data_matrix_port_t;
 
 /**

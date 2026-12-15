@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_event_contract.h
+ * @brief Device event delivery contract (MODULE_ID_EVENT, 0x04): delivers subscribed sys_event_t payloads into
+ * listener devices via ON_EVENT or a device's own event op.
+ */
+
 #pragma once
 
 #include "sys_device_event_id.h"
@@ -8,15 +14,10 @@
 extern "C" {
 #endif
 
-/*
- * EVENT: 0x03xx, where 0x03 is the events contract and xx its op. A device that listens to events.
- * ON_EVENT - an event delivered to the device (sys_event_t and its payload), a write. Always (runs while the device
- * is suspended)
- * No events.
+/**
+ * @brief EVENT contract operations table (X-Macro): OP_ON_EVENT delivers a sys_event_t and its tail payload to a
+ * listener device, marked SYS_DEVICE_OP_ALWAYS so it still runs while the device is suspended.
  */
-
-// The contract's only op, a write with a tail (OP_DECLARE_ON_EVENT, OP_ENTRY_W(CONTRACT_EVENT, OP_ON_EVENT)). Args = sys_event_t,
-// then the payload (the call is as long as the event: the 20 B header and its `len` bytes).
 #define CONTRACT_EVENT_OPERATIONS(X, P) \
   X(P, OP_ON_EVENT, 0x00, cmd_none_t, sys_event_t, SYS_DEVICE_OP_ALWAYS | SYS_DEVICE_OP_TAIL)
 

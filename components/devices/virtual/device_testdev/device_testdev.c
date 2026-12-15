@@ -1,7 +1,10 @@
-/*
- * Test device, type 0x004E: one device that has every contract and answers like a real one, for the tests of the
- * firmware and of the links between boards. The whole device is this file: nothing includes it, the rest of the
- * firmware reaches it by its ID, the contracts' ops and its own ops (0xFFxx).
+/**
+ * @file device_testdev.c
+ * @brief Test device, type 0x004E: one device that implements every contract and behaves like a real one, for firmware
+ * and multi-board tests.
+ *
+ * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID, the contracts' ops
+ * and its own ops (0xFFxx).
  *
  * It has no hardware: what a real driver would read from a chip is state here, set by its own FAKE ops, and every
  * change of its state is logged (ESP_LOG, tag "testdev") and published as the event a real driver would publish.
@@ -49,12 +52,10 @@
 
 SYS_DEVICE_TYPE_DECLARE(TESTDEV, 0x004E)
 
+/** @brief Log tag for testdev diagnostics. */
 static const char* const TAG = "testdev";
 
-/*******************************************************************************
- * TESTDEV : create struct and own operations (0xFFxx)
- ******************************************************************************/
-
+/** @brief Capacity, limit and sentinel constants for the simulated device. */
 #define TESTDEV_CHANNELS_MAX   4u
 #define TESTDEV_I2C_CHIPS      4u
 #define TESTDEV_UART_QUEUE     4u
@@ -100,18 +101,18 @@ typedef struct __attribute__((packed)) {
 
 /** @brief What FAKE_FAULT injects: the event a real driver publishes, and the bus fault. */
 typedef enum {
-  TESTDEV_FAULT_IO_RISING = 0,       // IO_EV_RISING on pin `channel`
-  TESTDEV_FAULT_IO_FALLING = 1,      // IO_EV_FALLING on pin `channel`
-  TESTDEV_FAULT_PMON_WARNING = 2,    // PMON_EV_OCP_WARNING, `value` mA
-  TESTDEV_FAULT_PMON_CRITICAL = 3,   // PMON_EV_OCP_CRITICAL, `value` mA
-  TESTDEV_FAULT_VREG_OVP = 4,        // VREG_EV_OVP, `value` mV
-  TESTDEV_FAULT_VREG_OCP = 5,        // VREG_EV_OCP, `value` mA
-  TESTDEV_FAULT_VREG_SCP = 6,        // VREG_EV_SCP
-  TESTDEV_FAULT_HB_OVERCURRENT = 7,  // HBRIDGE_EV_OVERCURRENT, `value` mA
-  TESTDEV_FAULT_HB_THERMAL = 8,      // HBRIDGE_EV_THERMAL_OR_UVLO, `value` mA
-  TESTDEV_FAULT_HB_EXTERNAL = 9,     // HBRIDGE_EV_EXTERNAL, `value` mA
-  TESTDEV_FAULT_UART_OVERFLOW = 10,  // UART_EV_OVERFLOW, `value` bytes dropped
-  TESTDEV_FAULT_I2C_STUCK = 11,      // The bus holds every transfer (ERR_I2C_BUS_STUCK) until RECOVER
+  TESTDEV_FAULT_IO_RISING = 0,       /**< IO_EV_RISING on pin `channel` */
+  TESTDEV_FAULT_IO_FALLING = 1,      /**< IO_EV_FALLING on pin `channel` */
+  TESTDEV_FAULT_PMON_WARNING = 2,    /**< PMON_EV_OCP_WARNING, `value` mA */
+  TESTDEV_FAULT_PMON_CRITICAL = 3,   /**< PMON_EV_OCP_CRITICAL, `value` mA */
+  TESTDEV_FAULT_VREG_OVP = 4,        /**< VREG_EV_OVP, `value` mV */
+  TESTDEV_FAULT_VREG_OCP = 5,        /**< VREG_EV_OCP, `value` mA */
+  TESTDEV_FAULT_VREG_SCP = 6,        /**< VREG_EV_SCP */
+  TESTDEV_FAULT_HB_OVERCURRENT = 7,  /**< HBRIDGE_EV_OVERCURRENT, `value` mA */
+  TESTDEV_FAULT_HB_THERMAL = 8,      /**< HBRIDGE_EV_THERMAL_OR_UVLO, `value` mA */
+  TESTDEV_FAULT_HB_EXTERNAL = 9,     /**< HBRIDGE_EV_EXTERNAL, `value` mA */
+  TESTDEV_FAULT_UART_OVERFLOW = 10,  /**< UART_EV_OVERFLOW, `value` bytes dropped */
+  TESTDEV_FAULT_I2C_STUCK = 11,      /**< The bus holds every transfer (ERR_I2C_BUS_STUCK) until RECOVER */
 } testdev_fault_e;
 
 /** @brief FAKE_FAULT's value. */
@@ -128,9 +129,9 @@ typedef struct __attribute__((packed)) {
 
 /** @brief LISTEN's value: the events ON_EVENT hears (a key as in sys_event_key_t; SYS_EVENT_ANY_* match any). */
 typedef struct __attribute__((packed)) {
-  uint32_t tag;
-  uint16_t source;
-  uint16_t channel;
+  uint32_t tag;     /**< Event tag or SYS_EVENT_ANY_TAG */
+  uint16_t source;  /**< Event source or SYS_EVENT_ANY_SOURCE */
+  uint16_t channel; /**< Event channel or SYS_EVENT_ANY_CHANNEL */
 } testdev_listen_t;
 
 /** @brief HEARD's answer: what ON_EVENT has been given. */
@@ -143,9 +144,9 @@ typedef struct __attribute__((packed)) {
 
 /** @brief VREG's answer: the regulator's settings. */
 typedef struct __attribute__((packed)) {
-  uint8_t enable;
-  uint32_t voltage_mV;
-  uint32_t current_mA;
+  uint8_t enable;       /**< 1 = enabled, 0 = disabled */
+  uint32_t voltage_mV;  /**< Configured output voltage (mV) */
+  uint32_t current_mA;  /**< Configured current limit (mA) */
 } testdev_vreg_t;
 
 /** @brief LOOPBACK's value, both sides. */
@@ -153,6 +154,7 @@ typedef struct __attribute__((packed)) {
   uint8_t loopback;  /**< 1: what the UART sends comes back as a message */
 } testdev_loopback_t;
 
+/** @brief OWN_TESTDEV operation table (0xFFxx). */
 #define OWN_TESTDEV_OPERATIONS(X, P)                                                                         \
   X(P, OP_FAKE_PIN,     0x00, io_pin_args_t,      testdev_pin_t,      SYS_DEVICE_OP_ALWAYS)                  \
   X(P, OP_FAKE_I2C,     0x01, cmd_none_t,         testdev_i2c_t,      SYS_DEVICE_OP_ALWAYS)                  \
@@ -170,76 +172,83 @@ SYS_DEVICE_OWN_DECLARE(OWN_TESTDEV)
  * The device's state
  * ------------------------------------------------------------------------- */
 
+/** @brief Simulated state of a single IO pin. */
 typedef struct {
-  uint8_t mode;          // sys_io_mode_e, PIN_UNCONFIGURED before MODE
-  uint8_t level;
-  bool inside;           // the ADC reading is inside the interrupt's window
-  uint32_t duty;
-  uint32_t freq_Hz;
-  int32_t mV;            // an ADC pin's reading, a DAC pin's output
-  sys_io_intr_cfg_t intr;
+  uint8_t mode;           /**< sys_io_mode_e, or PIN_UNCONFIGURED before MODE */
+  uint8_t level;          /**< Digital level (0 or 1) */
+  bool inside;            /**< True while ADC reading lies inside the interrupt window */
+  uint32_t duty;          /**< Last PWM duty */
+  uint32_t freq_Hz;       /**< Last PWM frequency in Hz */
+  int32_t mV;             /**< ADC reading or DAC output in mV */
+  sys_io_intr_cfg_t intr; /**< Configured interrupt/window settings */
 } tpin_t;
 
+/** @brief Simulated state of one PMON / H-bridge channel. */
 typedef struct {
-  int32_t mV;
-  int32_t mA;
-  int16_t drive;
-  uint8_t bridge;        // HBRIDGE_DRIVE, _BRAKE, _COAST
+  int32_t mV;     /**< Channel bus voltage in mV */
+  int32_t mA;     /**< Channel current in mA */
+  int16_t drive;  /**< H-bridge commanded drive */
+  uint8_t bridge; /**< BRIDGE_DRIVE, BRIDGE_BRAKE, or BRIDGE_COAST */
   struct {
-    bool armed;
-    bool over;
-    int32_t threshold_mA;
-  } alert[2];            // sys_power_alert_e
+    bool armed;          /**< Alert threshold is armed */
+    bool over;           /**< Currently above threshold (edge debounce for one event per crossing) */
+    int32_t threshold_mA;/**< Trip threshold in mA */
+  } alert[2];            /**< Alert entries indexed by sys_power_alert_e */
 } tch_t;
 
+/** @brief Simulated I2C slave chip with a 256-byte register file. */
 typedef struct {
-  uint8_t addr;          // 0: a free slot
-  uint8_t ptr;           // the register the next byte goes to or comes from
-  uint8_t regs[256];
+  uint8_t addr;      /**< 7-bit address, or 0 for a free slot */
+  uint8_t ptr;       /**< Active register pointer */
+  uint8_t regs[256]; /**< Register file */
 } tchip_t;
 
+/** @brief Single queued simulated UART RX message. */
 typedef struct {
-  uint8_t len;
-  uint8_t data[TESTDEV_MSG_MAX];
+  uint8_t len;                    /**< Payload length in bytes */
+  uint8_t data[TESTDEV_MSG_MAX];  /**< Payload bytes */
 } tmsg_t;
 
+/** @brief Driver context of one simulated TESTDEV instance across all supported contracts. */
 typedef struct {
-  uint8_t id;
-  testdev_cfg_t cfg;
-  // IO
-  sys_io_pins_t pins;
-  tpin_t pin[SYS_IO_PINS_MAX];
-  // I2C
-  tchip_t chip[TESTDEV_I2C_CHIPS];
-  bool attached[SYS_I2C_ADDR_MAX + 1u];
-  uint8_t owner[SYS_I2C_ADDR_MAX + 1u];  // of an attached address: the device that attached it
-  bool stuck;
-  // PMON, HBRIDGE
-  tch_t ch[TESTDEV_CHANNELS_MAX];
-  // VREG, PD, SUPPLY
-  testdev_vreg_t vreg;
-  pd_settings_args_t pd;
-  uint8_t source;
-  // UART
-  uint32_t baud;
-  uint8_t loopback;
-  portMUX_TYPE rx_lock;  // the queue: SEND, RECEIVE and TRANSACT are NOLOCK ops, so two tasks can be in it
-  tmsg_t rx[TESTDEV_UART_QUEUE];
-  uint8_t rx_head;
-  uint8_t rx_count;
-  uint8_t reader;        // a subscriber (SYS_DEVICE_ID_NONE: none), its generation and op
-  uint8_t reader_gen;
-  uint16_t reader_op;
-  sys_uart_rx_cb_f hook;
-  void* hook_ctx;
-  // EVENT
-  sys_device_res_t sub_res;
-  uint16_t sub;          // sys_event handle of LISTEN, 0 when none
-  testdev_heard_t heard;
+  uint8_t id;                              /**< Device ID */
+  testdev_cfg_t cfg;                       /**< Creation config */
+  /* IO */
+  sys_io_pins_t pins;                      /**< Pin ownership tracker */
+  tpin_t pin[SYS_IO_PINS_MAX];             /**< Per-pin state */
+  /* I2C */
+  tchip_t chip[TESTDEV_I2C_CHIPS];         /**< Simulated slave chips */
+  bool attached[SYS_I2C_ADDR_MAX + 1u];    /**< Attached flag per 7-bit I2C address */
+  uint8_t owner[SYS_I2C_ADDR_MAX + 1u];    /**< Owner device ID for each attached address */
+  bool stuck;                              /**< Simulated I2C bus-stuck fault */
+  /* PMON, HBRIDGE */
+  tch_t ch[TESTDEV_CHANNELS_MAX];          /**< Per-channel PMON/H-bridge state */
+  /* VREG, PD, SUPPLY */
+  testdev_vreg_t vreg;                     /**< Simulated regulator state */
+  pd_settings_args_t pd;                   /**< Simulated USB-PD requested settings */
+  uint8_t source;                          /**< Simulated power supply source */
+  /* UART */
+  uint32_t baud;                           /**< Simulated UART baud rate */
+  uint8_t loopback;                        /**< 1 = TX loops back into RX */
+  portMUX_TYPE rx_lock;                    /**< Spinlock guarding RX queue (SEND/RECEIVE/TRANSACT are NOLOCK) */
+  tmsg_t rx[TESTDEV_UART_QUEUE];           /**< Circular RX message queue */
+  uint8_t rx_head;                         /**< Queue read index */
+  uint8_t rx_count;                        /**< Number of queued RX messages */
+  uint8_t reader;                          /**< Subscribed device ID, or SYS_DEVICE_ID_NONE */
+  uint8_t reader_gen;                      /**< Generation of subscribed device */
+  uint16_t reader_op;                      /**< Own op of subscribed device */
+  sys_uart_rx_cb_f hook;                   /**< Registered C RX callback (from OP_RX_HOOK) */
+  void* hook_ctx;                          /**< Context passed to hook */
+  /* EVENT */
+  sys_device_res_t sub_res;                /**< Resource cleanup tracking OP_LISTEN subscription */
+  uint16_t sub;                            /**< Active sys_event subscription handle, or 0 */
+  testdev_heard_t heard;                   /**< Last event count/header/payload heard by ON_EVENT */
 } testdev_t;
 
+/** @brief Device context type for OP_DECLARE_* handlers. */
 #define SYS_DEVICE_CTX testdev_t
 
+/** @brief Fixed simulated USB-PD charger capabilities reported by CONTRACT_PD OP_OPTIONS and OP_LIMITS. */
 static const sys_power_usb_pd_option_t k_pd_options[] = {
     {.slot = 1, .type = SYS_POWER_USB_PD_OPTION_FIXED, .min_mV = 5000, .max_mV = 5000, .max_mA = 3000},
     {.slot = 2, .type = SYS_POWER_USB_PD_OPTION_FIXED, .min_mV = 9000, .max_mV = 9000, .max_mA = 3000},
@@ -251,6 +260,11 @@ static const sys_power_usb_pd_option_t k_pd_options[] = {
 
 static void rx_flush(testdev_t* c);
 
+/**
+ * @brief Resets simulated peripheral state (pins, channels, I2C chips, VREG, PD, supply, UART, EVENT) to power-on
+ * defaults without clearing pin locks or attached I2C owners.
+ * @param[in,out] c Driver context.
+ */
 static void reset_state(testdev_t* c) {
   memset(c->pin, 0, sizeof(c->pin));
   for (uint32_t i = 0; i < SYS_IO_PINS_MAX; i++) {
@@ -281,10 +295,21 @@ static void reset_state(testdev_t* c) {
  * IO
  * ------------------------------------------------------------------------- */
 
+/** @brief Pin-mode predicate: digital input. */
 static bool is_in(uint8_t m) { return m <= SYS_IO_MODE_INPUT_PULLDOWN; }
+/** @brief Pin-mode predicate: digital output. */
 static bool is_out(uint8_t m) { return m >= SYS_IO_MODE_OUTPUT_PUSH_PULL && m <= SYS_IO_MODE_OUTPUT_OPEN_DRAIN_PULLUP; }
+/** @brief Pin-mode predicate: digital input or output. */
 static bool is_digital(uint8_t m) { return is_in(m) || is_out(m); }
 
+/**
+ * @brief Validates that `pin` is configured and satisfies mode predicate `ok`.
+ * @param[in]  c   Driver context.
+ * @param[in]  pin Pin index.
+ * @param[in]  ok  Mode predicate function.
+ * @param[out] out Pointer to pin state on success.
+ * @return NULL when valid, ERR_IO_PIN_UNCONFIGURED, or ERR_IO_WRONG_MODE.
+ */
 static err_h pin_mode_is(const testdev_t* c, uint8_t pin, bool (*ok)(uint8_t), const tpin_t** out) {
   const tpin_t* p = &c->pin[pin];
   ERR_CHECK(p->mode != PIN_UNCONFIGURED, ERR_IO_PIN_UNCONFIGURED, .id = c->id, .pin = pin);
@@ -292,12 +317,22 @@ static err_h pin_mode_is(const testdev_t* c, uint8_t pin, bool (*ok)(uint8_t), c
   *out = p;
   return NULL;
 }
+/** @brief Pin-mode predicate: PWM output. */
 static bool is_pwm(uint8_t m) { return m == SYS_IO_MODE_PWM; }
+/** @brief Pin-mode predicate: ADC input. */
 static bool is_adc(uint8_t m) { return m == SYS_IO_MODE_ADC; }
+/** @brief Pin-mode predicate: DAC output. */
 static bool is_dac(uint8_t m) { return m == SYS_IO_MODE_DAC; }
+/** @brief Pin-mode predicate: ADC or DAC. */
 static bool is_analog(uint8_t m) { return is_adc(m) || is_dac(m); }
 
-// The pin's level changes (by a write, by FAKE_PIN): logged, and an armed edge is published.
+/**
+ * @brief Updates a pin's digital level (from a write or FAKE_PIN), logs it and publishes armed edge events.
+ * @param[in,out] c     Driver context.
+ * @param[in]     pin   Pin index.
+ * @param[in]     level New level (0 or 1).
+ * @return NULL on success, or event publish error.
+ */
 static err_h pin_set_level(testdev_t* c, uint8_t pin, uint8_t level) {
   tpin_t* p = &c->pin[pin];
   if (p->level == level) {
@@ -314,11 +349,22 @@ static err_h pin_set_level(testdev_t* c, uint8_t pin, uint8_t level) {
   return NULL;
 }
 
+/**
+ * @brief Checks whether pin `p`'s voltage lies inside its configured ADC interrupt window.
+ * @param[in] p Pin state.
+ * @return true if inside `[threshold_down_mV, threshold_up_mV]`.
+ */
 static bool in_window(const tpin_t* p) {
   return p->mV <= (int32_t)p->intr.adc.threshold_up_mV && p->mV >= (int32_t)p->intr.adc.threshold_down_mV;
 }
 
-// An ADC reading changes: logged, and entering or leaving an armed window is published.
+/**
+ * @brief Updates an analog pin's voltage (mV), logs it and publishes ADC window entry/exit events when armed.
+ * @param[in,out] c   Driver context.
+ * @param[in]     pin Pin index.
+ * @param[in]     mV  Voltage in mV.
+ * @return NULL on success, or event publish error.
+ */
 static err_h pin_set_mV(testdev_t* c, uint8_t pin, int32_t mV) {
   tpin_t* p = &c->pin[pin];
   if (p->mV == mV) {
@@ -447,6 +493,12 @@ SYS_IO_PINS_HANDLERS
  * I2C: the simulated bus
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Finds the simulated I2C slave chip at 7-bit address `addr`.
+ * @param[in] c    Driver context.
+ * @param[in] addr 7-bit I2C address.
+ * @return Chip pointer, or NULL if absent.
+ */
 static tchip_t* chip_at(testdev_t* c, uint8_t addr) {
   for (uint32_t i = 0; i < TESTDEV_I2C_CHIPS; i++) {
     if (c->chip[i].addr == addr && addr != 0) {
@@ -456,11 +508,23 @@ static tchip_t* chip_at(testdev_t* c, uint8_t addr) {
   return NULL;
 }
 
+/**
+ * @brief Validates that `addr` is within the 7-bit I2C range.
+ * @param[in] c    Driver context.
+ * @param[in] addr 7-bit I2C address.
+ * @return NULL when valid, or ERR_I2C_BAD_DEV_CFG.
+ */
 static err_h check_addr(const testdev_t* c, uint8_t addr) {
   ERR_CHECK(addr <= SYS_I2C_ADDR_MAX, ERR_I2C_BAD_DEV_CFG, .bus = c->id, .addr = addr);
   return NULL;
 }
 
+/**
+ * @brief Validates that `addr` is attached and owned by the current device caller.
+ * @param[in] c    Driver context.
+ * @param[in] addr 7-bit I2C address.
+ * @return NULL when valid, ERR_I2C_DEV_NOT_ADDED, or ERR_I2C_NOT_OWNER.
+ */
 static err_h check_owner(const testdev_t* c, uint8_t addr) {
   ERR_TRY(check_addr(c, addr));
   ERR_CHECK(c->attached[addr], ERR_I2C_DEV_NOT_ADDED, .bus = c->id, .addr = addr);
@@ -469,8 +533,19 @@ static err_h check_owner(const testdev_t* c, uint8_t addr) {
   return NULL;
 }
 
-// One transfer to a chip: the write bytes (w1 then w2) are the register pointer and then data; a read comes from
-// the pointer.
+/**
+ * @brief Executes a simulated I2C transfer: write bytes (`w1`, `w2`) set the register pointer then write data; read
+ * bytes (`r`) read sequentially from the pointer.
+ * @param[in,out] c    Driver context.
+ * @param[in]     addr 7-bit slave address.
+ * @param[in]     w1   First write buffer.
+ * @param[in]     n1   Length of `w1`.
+ * @param[in]     w2   Second write buffer.
+ * @param[in]     n2   Length of `w2`.
+ * @param[out]    r    Read buffer.
+ * @param[in]     rn   Number of bytes to read.
+ * @return NULL on success, ERR_BAD_ARG, ERR_I2C_BUS_STUCK, or ERR_I2C_NO_ACK.
+ */
 static err_h chip_xfer(testdev_t* c, uint8_t addr, const uint8_t* w1, size_t n1, const uint8_t* w2, size_t n2,
                        uint8_t* r, size_t rn) {
   const bool shape = (w1 != NULL || n1 == 0) && (w2 != NULL || n2 == 0) && (r != NULL || rn == 0) &&
@@ -546,7 +621,12 @@ OP_DECLARE_WRITE(CONTRACT_I2C, OP_RECOVER) {
   return NULL;
 }
 
-// RAW takes the address for the one transfer: it fails on an address a driver owns.
+/**
+ * @brief Validates that `addr` is free for an unattached OP_RAW transfer.
+ * @param[in] c    Driver context.
+ * @param[in] addr 7-bit I2C address.
+ * @return NULL when valid, or ERR_I2C_ADDR_TAKEN.
+ */
 static err_h raw_check(const testdev_t* c, uint8_t addr) {
   ERR_TRY(check_addr(c, addr));
   ERR_CHECK(!c->attached[addr], ERR_I2C_ADDR_TAKEN, .bus = c->id, .addr = addr, .owner = c->owner[addr]);
@@ -577,12 +657,24 @@ OP_DECLARE_WRITE_TAIL(CONTRACT_I2C, OP_RAW) {
  * PMON, HBRIDGE: channels
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Validates that PMON channel `channel` exists on this testdev instance.
+ * @param[in] c       Driver context.
+ * @param[in] channel Channel index.
+ * @return NULL when valid, or ERR_POWER_BAD_CHANNEL.
+ */
 static err_h check_channel(const testdev_t* c, uint8_t channel) {
   ERR_CHECK(channel < c->cfg.channels, ERR_POWER_BAD_CHANNEL, .id = c->id, .channel = channel);
   return NULL;
 }
 
-// A channel's current changes: an armed alert it has reached is published once, and again after it fell below.
+/**
+ * @brief Updates simulated channel current and publishes armed OCP warning/critical events once per upward crossing.
+ * @param[in,out] c       Driver context.
+ * @param[in]     channel Channel index.
+ * @param[in]     mA      New channel current in mA.
+ * @return First event publish error encountered, or NULL.
+ */
 static err_h channel_set_mA(testdev_t* c, uint8_t channel, int32_t mA) {
   tch_t* ch = &c->ch[channel];
   ch->mA = mA;
@@ -629,11 +721,18 @@ OP_DECLARE_WRITE(CONTRACT_PMON, OP_ALERT) {
   return channel_set_mA(c, args->channel, ch->mA);
 }
 
+/**
+ * @brief Validates that H-bridge channel `channel` exists on this testdev instance.
+ * @param[in] c       Driver context.
+ * @param[in] channel Channel index.
+ * @return NULL when valid, or ERR_DEV_BAD_PIN.
+ */
 static err_h check_drive_channel(const testdev_t* c, uint8_t channel) {
   ERR_CHECK(channel < c->cfg.channels, ERR_DEV_BAD_PIN, .id = c->id, .pin = channel);
   return NULL;
 }
 
+/** @brief Simulated H-bridge channel state values stored in tch_t::bridge. */
 enum { BRIDGE_DRIVE = 0, BRIDGE_BRAKE = 1, BRIDGE_COAST = 2 };
 
 OP_DECLARE_WRITE(CONTRACT_HBRIDGE, OP_DRIVE) {
@@ -738,11 +837,23 @@ OP_DECLARE_READ(CONTRACT_SUPPLY, OP_SOURCE) {
  * UART: a port with an RX queue
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Checks whether a subscriber device or C RX hook currently owns UART reception.
+ * @param[in] c Driver context.
+ * @return true if a reader is registered.
+ */
 static bool has_reader(const testdev_t* c) {
   return c->reader != SYS_DEVICE_ID_NONE || c->hook != NULL;
 }
 
-// A message arrives: to the subscriber, to the hook, else into the queue (the oldest goes when it is full).
+/**
+ * @brief Delivers an incoming UART message to the active subscriber, C hook, or circular RX queue (dropping oldest
+ * on overflow).
+ * @param[in,out] c    Driver context.
+ * @param[in]     data Message bytes.
+ * @param[in]     len  Message length in bytes.
+ * @return NULL on success, or sys_device_deliver() error.
+ */
 static err_h rx_in(testdev_t* c, const uint8_t* data, uint32_t len) {
   ESP_LOGI(TAG, "dev %u uart rx %u bytes", c->id, (unsigned)len);
   if (c->reader != SYS_DEVICE_ID_NONE) {
@@ -770,13 +881,24 @@ static err_h rx_in(testdev_t* c, const uint8_t* data, uint32_t len) {
   return NULL;
 }
 
+/**
+ * @brief Clears the simulated UART RX queue under rx_lock.
+ * @param[in,out] c Driver context.
+ */
 static void rx_flush(testdev_t* c) {
   portENTER_CRITICAL(&c->rx_lock);
   c->rx_head = c->rx_count = 0;
   portEXIT_CRITICAL(&c->rx_lock);
 }
 
-// The bytes leave the port: logged, and they come back as a message while LOOPBACK is on.
+/**
+ * @brief Logs outgoing UART bytes and loops them back into rx_in() when LOOPBACK is enabled.
+ * @param[in,out] c       Driver context.
+ * @param[in]     data    TX bytes.
+ * @param[in]     len     Byte count (1..TESTDEV_MSG_MAX).
+ * @param[in]     wait_ms Timeout bound validated against SYS_UART_WAIT_MAX_MS.
+ * @return NULL on success, ERR_BAD_ARG, or rx_in() error.
+ */
 static err_h tx_out(testdev_t* c, const uint8_t* data, uint32_t len, uint16_t wait_ms) {
   ERR_CHECK(len > 0 && len <= TESTDEV_MSG_MAX && wait_ms <= SYS_UART_WAIT_MAX_MS, ERR_BAD_ARG);
   ESP_LOGI(TAG, "dev %u uart tx %u bytes", c->id, (unsigned)len);
@@ -784,6 +906,12 @@ static err_h tx_out(testdev_t* c, const uint8_t* data, uint32_t len, uint16_t wa
   return c->loopback != 0 ? rx_in(c, data, len) : NULL;
 }
 
+/**
+ * @brief Pops the oldest message from the RX queue into `out` (empty reply if queue is empty).
+ * @param[in,out] c   Driver context.
+ * @param[out]    out Command reply buffer.
+ * @return NULL on success, or cmd_reply() error.
+ */
 static err_h rx_pop(testdev_t* c, cmd_out_t* out) {
   tmsg_t m;
   portENTER_CRITICAL(&c->rx_lock);
@@ -894,6 +1022,11 @@ OP_DECLARE_ON_EVENT {
   return NULL;
 }
 
+/**
+ * @brief Resource cleanup and OP_LISTEN helper: unsubscribes any active event listener handle on `testdev_t`.
+ * @param[in,out] arg Pointer to testdev_t.
+ * @return NULL on success, or sys_event_unsubscribe() error.
+ */
 static err_h unlisten(void* arg) {
   testdev_t* c = arg;
   if (c->sub == 0) {
@@ -1050,7 +1183,12 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return NULL;
 }
 
-// The safe state of a real device: outputs low, PWM and DAC at 0, bridges coasting, regulator and supply off.
+/**
+ * @brief Suspends the simulated device into safe state: outputs low, PWM/DAC zeroed, bridges coasting, regulator and
+ * supply off.
+ * @param[in,out] c Driver context.
+ * @return NULL.
+ */
 static err_h suspend(testdev_t* c) {
   for (uint8_t i = 0; i < c->cfg.pins; i++) {
     tpin_t* p = &c->pin[i];
@@ -1070,11 +1208,24 @@ static err_h suspend(testdev_t* c) {
   return NULL;
 }
 
+/**
+ * @brief Resumes the simulated device (outputs remain in their suspended state until commanded again).
+ * @param[in] c Driver context.
+ * @return NULL.
+ */
 static err_h resume(testdev_t* c) {
   ESP_LOGI(TAG, "dev %u resumed", c->id);
   return NULL;
 }
 
+/**
+ * @brief Creates a TESTDEV instance: validates pin/channel/UART counts, initialises defaults and registers the
+ * OP_LISTEN cleanup resource.
+ * @param[in]  id  Device ID.
+ * @param[out] c   Driver context.
+ * @param[in]  cfg Configuration struct.
+ * @return NULL on success, ERR_BAD_ARG, or resource registration error.
+ */
 static err_h create(uint8_t id, testdev_t* c, const testdev_cfg_t* cfg) {
   const bool ok = cfg->pins >= 1 && cfg->pins <= SYS_IO_PINS_MAX && cfg->channels >= 1 &&
                   cfg->channels <= TESTDEV_CHANNELS_MAX && cfg->uart_mode <= SYS_UART_MODE_RAW_LINE &&
@@ -1091,10 +1242,7 @@ static err_h create(uint8_t id, testdev_t* c, const testdev_cfg_t* cfg) {
   return NULL;
 }
 
-/*******************************************************************************
- * TESTDEV : type registration (k_ops & SYS_DEVICE_TYPE_DEFINE)
- ******************************************************************************/
-
+/** @brief Full operation table of TESTDEV across all simulated contracts and OWN_TESTDEV ops. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     // IO

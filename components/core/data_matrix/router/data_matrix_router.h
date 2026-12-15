@@ -1,11 +1,11 @@
-#pragma once
-
 /**
  * @file data_matrix_router.h
- * @brief The data matrix's commands (DATA_MATRIX.MD "Commands"): the app links, unlinks and lists stream ports. Root
+ * @brief The data matrix's commands (data_matrix.md "Commands"): the app links, unlinks and lists stream ports. Root
  * key MODULE_ID_DATA_MATRIX (0x23); router/contract_data_matrix.json names them. Packed, little-endian; never renumber.
  * The router registers itself (ROUTER_MODULE_REGISTER): no other component names it.
  */
+
+#pragma once
 
 #include "data_matrix_id.h"
 #include "data_matrix.h"

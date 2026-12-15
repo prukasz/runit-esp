@@ -1,3 +1,7 @@
+/**
+ * @file sys_wifi_id.h
+ * @brief The module ID of the Wi-Fi station (MODULE_ID_WIFI).
+ */
 #pragma once
 
 #include "module_id.h"

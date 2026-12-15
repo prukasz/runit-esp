@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_id.h
  * @brief The number of the sys_render module (module_id.h): MODULE_ID_RENDER, the key of its
  *        router, the module of its errors and of its events.
  */

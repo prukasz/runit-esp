@@ -1,3 +1,8 @@
+/**
+ * @file vm_obj_access.c
+ * @brief Object access and resolution public API implementation (vm_obj_access.h).
+ */
+
 #include "vm_obj_access.h"
 #include "vm_errors.h"
 
@@ -107,6 +112,7 @@ err_h vm_obj_link_direct(vm_obj_h cell, uint16_t index, vm_obj_h child) {
 // 4. Object IDs
 // ===========================================================================
 
+/** @brief Monotonic pass counter used to detect object writes since a previous watermark. */
 vm_pass_t g_vm_pass = 1u;
 
 uint16_t vm_obj_get_id(vm_obj_h obj) {

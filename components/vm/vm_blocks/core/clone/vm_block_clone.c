@@ -1,5 +1,11 @@
+/**
+ * @file vm_block_clone.c
+ * @brief The CLONE block (VM_BLK_CLONE): copies a source tree into a destination cell, reshaping the cell's tree when the
+ * source's shape changes.
+ */
 #include "vm_blocks.h"
 
+/** @brief The custom data size of a CLONE block: none. */
 #define VM_CLONE_CUSTOM_LEN 0u
 
 /*
@@ -9,16 +15,22 @@
  *  ->CELL   |           |
  *           -------------
  *
- *  VM_BLK_CLONE -- Dynamic tree clone (IN0: src -> IN1: pointer cell). Update-driven, stateless.
+ *  VM_BLK_CLONE -- Dynamic tree clone (IN0: src -> IN1: pointer cell). Runs on every enabled pass; stateless.
  *  Like SET, but builds or reshapes the destination heap tree (vm_obj_dyn) dynamically to match
  *  source schema, then refills values without allocation on subsequent passes.
  */
 
+/** @brief The inputs of the CLONE block: the source tree and the pointer cell that holds the copy. */
 typedef enum vm_in_clone_e {
   VM_IN_CLONE_SOURCE = 0,
   VM_IN_CLONE_CELL,
 } vm_in_clone_e;
 
+/**
+ * @brief The CLONE run function: on each enabled pass copies the source into the cell; ENO is on when the copy completes
+ * without a failure.
+ * @param[in] b The block
+ */
 static void vm_blk_clone(vm_block_h b) {
   const vm_accessor_t* src = vm_block_get_inputs(b)[VM_IN_CLONE_SOURCE];
   const vm_accessor_t* cell = vm_block_get_inputs(b)[VM_IN_CLONE_CELL];

@@ -1,15 +1,11 @@
-#pragma once
-
-#include <stdint.h>
-
 /**
  * @file module_id.h
  * @brief One number per module, for everything the module is known by: its router key, the module of its errors, the
  * module of its events (EVT_TAG(module, code)) and, for a device contract, its contract ID. The number has one name,
  * MODULE_ID_<NAME>, and is written once: MODULE_ID_DECLARE in the module's own <module>_id.h. No list of modules exists and
  * no file includes them all. Two modules with one number fail to compile where both headers meet (the enumerator
- * MODULE_ID__0x20 declared twice), fail templates/sync.sh (generate_enums.py: the module_id group is unique) and fail at
- * start where both register (the error registry). The number is wire format (a router key,
+ * MODULE_ID__0x20 declared twice), fail the descriptor generator (tools/descriptors/generate_enums.py: the module_id
+ * group is unique) and fail at start where both register (the error registry). The number is wire format (a router key,
  * the high half of an error tag and of an event tag): never renumber it.
  *   0x00           no module (the core errors: MODULE_ID_CORE, errors/core_errors.h)
  *   0x01..0x1F     device contracts (IO, I2C, EVENT, PMON, VREG, PD, SUPPLY, HBRIDGE, ...)
@@ -17,6 +13,10 @@
  *   0xFF           a device's own ops (SYS_DEVICE_CONTRACT_OWN): never a module
  * `id` is spelled as two uppercase hex digits and nothing after them.
  */
+
+#pragma once
+
+#include <stdint.h>
 
 /**
  * @brief Gives a module its number: the enumerator `name` (MODULE_ID_<NAME>). In the module's own <module>_id.h

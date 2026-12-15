@@ -1,3 +1,8 @@
+/**
+ * @file router_id.h
+ * @brief The module number of the router (module_id.h).
+ */
+
 #pragma once
 
 #include "module_id.h"

@@ -1,3 +1,8 @@
+/**
+ * @file sys_watch_id.h
+ * @brief The module ID of the watch service (MODULE_ID_WATCH), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

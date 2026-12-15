@@ -1,3 +1,8 @@
+/**
+ * @file nvs_store_id.h
+ * @brief The module ID of NVS storage (MODULE_ID_NVS), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

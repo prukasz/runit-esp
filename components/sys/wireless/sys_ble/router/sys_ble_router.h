@@ -1,3 +1,8 @@
+/**
+ * @file sys_ble_router.h
+ * @brief The BLE router ops (MODULE_ID_BLE): STATUS, LIST, SCAN and SCAN_RESULTS wire layouts and command table.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -9,7 +14,7 @@
 extern "C" {
 #endif
 
-/* Ops under the root key MODULE_ID_BLE = 0x2D (SYS_BLE.MD "Remote"), packed, little-endian; contract_ble.json names
+/* Ops under the root key MODULE_ID_BLE = 0x2D (sys_ble.md "Remote"), packed, little-endian; contract_ble.json names
  * them. Never renumber. The flags are in sys_ble.h. The router registers itself (ROUTER_MODULE_REGISTER). */
 
 /** @brief STATUS answer */

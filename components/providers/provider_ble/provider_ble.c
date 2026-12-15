@@ -1,6 +1,6 @@
 /**
  * @file provider_ble.c
- * @brief The BLE provider (PROVIDER_BLE.MD): one characteristic of sys_ble as a provider, both ways. What the port takes
+ * @brief The BLE provider (provider_ble.md): one characteristic of sys_ble as a provider, both ways. What the port takes
  * goes out on it as notifications (sys_ble_send), what the client writes on it goes out of the port. A side that is not
  * wanted is a link the data matrix does not have.
  */
@@ -13,17 +13,23 @@
 #include "sys_ble.h"
 #include "sys_data_provider_driver.h"
 
+/** @brief The provider: its base, its characteristic and service, and the hook it holds on the characteristic. */
 typedef struct {
   sys_data_provider_t base;
   uint16_t svc;
   uint16_t chr;
-  bool hooked;        // it holds the characteristic's hook
-  uint8_t rx_flags;   // CMD_SEND_* of what the client writes, out of the port
-  bool own_svc;       // the provider made the service: it removes it
+  bool hooked;        /**< It holds the characteristic's hook */
+  uint8_t rx_flags;   /**< CMD_SEND_* of what the client writes, out of the port */
+  bool own_svc;       /**< The provider made the service: it removes it */
 } provider_ble_t;
 
-// The hook, on the BLE host task: a write is one message (one frame on a framed characteristic) out of the port with
-// the cfg's flags; NULL the link's state.
+/**
+ * @brief The characteristic's hook, on the BLE host task. A write is one message (one frame on a framed
+ * characteristic) out of the port with the cfg's flags. NULL data is the link's state: up when `len` is not 0.
+ * @param ctx  The provider (provider_ble_t*)
+ * @param data The written bytes, or NULL for a link state change
+ * @param len  Their count; for a link state change, nonzero when the link is up
+ */
 static void on_ble_rx(void* ctx, const uint8_t* data, uint32_t len) {
   provider_ble_t* me = ctx;
   if (data == NULL) {
@@ -33,8 +39,15 @@ static void on_ble_rx(void* ctx, const uint8_t* data, uint32_t len) {
   data_matrix_send(&me->base.port, me->rx_flags, data, len);
 }
 
-// The port's input: the packet onto the characteristic with its flags (NOWAIT: no room, dropped at once; else
-// CONFIG_PROVIDER_BLE_SEND_WAIT_MS on the sender's task). What the characteristic does not take is lost.
+/**
+ * @brief The port's input: the packet onto the characteristic with its flags (NOWAIT: no room, dropped at once;
+ * else CONFIG_PROVIDER_BLE_SEND_WAIT_MS on the sender's task). What the characteristic does not take is lost.
+ * @param self The port
+ * @param from The sender's port ID (not used)
+ * @param flags CMD_SEND_* of the packet
+ * @param data  The packet
+ * @param len   Its size
+ */
 static void ble_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                    uint32_t len) {
   (void)from;
@@ -43,7 +56,11 @@ static void ble_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t
   err_free(sys_ble_send(me->chr, (cmd_in_t){.data = data, .len = len}, flags, wait_ms));
 }
 
-// What the provider made, taken out again: the hook (after its call in flight), the characteristic, its service.
+/**
+ * @brief Takes out what the provider made: its hook, its characteristic, and its service when the provider made it.
+ * Each failure is reported, and the stack is applied at the end.
+ * @param me The provider
+ */
 static void drop(provider_ble_t* me) {
   if (me->hooked) {
     err_report(sys_ble_hook(me->chr, NULL, me, NULL));
@@ -57,6 +74,13 @@ static void drop(provider_ble_t* me) {
   sys_ble_apply();
 }
 
+/**
+ * @brief Creates the provider's service (joined when it already exists), its characteristic and its hook, then applies
+ * the stack. A failed create takes back what it made.
+ * @param p      The provider (provider_ble_t*)
+ * @param cfg_in The CREATE cfg (provider_ble_cfg_t)
+ * @return NULL, ERR_BAD_ARG for a bad cfg, or the BLE error
+ */
 static err_h ble_create(sys_data_provider_t* p, const void* cfg_in) {
   provider_ble_t* me = (provider_ble_t*)p;
   const provider_ble_cfg_t* cfg = cfg_in;
@@ -88,11 +112,15 @@ static err_h ble_create(sys_data_provider_t* p, const void* cfg_in) {
     return err;
   }
   sys_ble_apply();
-  // Atomic: the stack is applied, so a client may connect and set STATE_UP right now.
+  // The stack is applied first, so a client may connect at once; the framed flag is then set atomically.
   (void)__atomic_fetch_or(&p->state, (uint8_t)(framed != 0u ? SYS_DATA_PROVIDER_STATE_FRAMED : 0u), __ATOMIC_RELAXED);
   return NULL;
 }
 
+/**
+ * @brief The registry's remove: takes the provider's BLE parts out (see drop).
+ * @param p The provider (provider_ble_t*)
+ */
 static void ble_remove(sys_data_provider_t* p) {
   drop((provider_ble_t*)p);
 }

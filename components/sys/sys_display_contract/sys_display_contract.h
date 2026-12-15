@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_display_contract.h
  * @brief Display contract (sys_display_contract): types, argument structs, the DISPLAY_OPERATIONS table and
  *        the C API (sys_display_*).
  */
@@ -15,16 +15,17 @@ extern "C" {
 #endif
 
 /*
- * SYS_DEVICE_CONTRACT_DISPLAY: 0x0Axx, where 0x0A is the display contract and xx its op. A colour
+ * CONTRACT_DISPLAY: 0x0Axx, where 0x0A is the display contract (MODULE_ID_DISPLAY) and xx its op. A colour
  * panel on SPI (ST7789, ILI9341, ST7735, GC9A01, ST7796, ILI9488), drawn by the LVGL adapter.
  * CREATE      - display_cfg_t, the same for all displays
  * GEOMETRY    - the size in the current orientation and the pixel format
  * BACKLIGHT   - brightness of the screen, set and read
  * HEALTH      - whether the panel still answers and still runs (a module whose SDO is wired:
- * SYS_DISPLAY_FLAG_READABLE) ORIENTATION - turns the picture in the panel (its scan direction);
- * GEOMETRY answers the new size. Local FLUSH       - draws a window of pixels. Local, asynchronous:
- * returns once the transfer is queued; the driver calls the FLUSH's `done` from the transfer-done
- * interrupt
+ *               SYS_DISPLAY_FLAG_READABLE)
+ * ORIENTATION - turns the picture in the panel (its scan direction); GEOMETRY answers the new size.
+ *               Local.
+ * FLUSH       - draws a window of pixels. Local, asynchronous: returns once the transfer is queued; the
+ *               driver calls the FLUSH's `done` from the transfer-done interrupt.
  */
 
 /***************************************************************
@@ -193,8 +194,8 @@ typedef struct {
 SYS_DEVICE_CONTRACT_DECLARE(CONTRACT_DISPLAY, MODULE_ID_DISPLAY)
 
 /**
- * @brief Reads op OP_NAME of the display contract into `*answer` (its value_t from the table); no
- * key. A plain read, so it has no function: the caller passes a non-NULL answer.
+ * @brief Reads op OP_NAME of the display contract into `*answer` (a pointer to its value_t from the table). Every
+ * display op has no key. The caller passes a non-NULL answer. Used for GEOMETRY and HEALTH, which have no C function.
  * Example: display_geometry_t g; ERR_TRY(SYS_DISPLAY_READ(dev, OP_GEOMETRY, &g));
  *        display_health_t h;   ERR_TRY(SYS_DISPLAY_READ(dev, OP_HEALTH, &h));
  */

@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_registry.c
+ * @brief The device registry's own part: the registry's ops (SUSPEND, RESUME, REMOVE, INFO, OPS, LIST), the types of
+ * the firmware (the linker set sys_device_types), CREATE of a local device and the dependencies between devices.
+ */
+
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +15,7 @@
 
 ERR_MODULE_DEFINE(MODULE_ID_SYS_DEVICE, ERR_SYS_DEVICE_MAP)
 
-/* The registry's two contract IDs: the device (its lifecycle ops) and a device's own ops, which no contract takes. */
+/* Reserves contract ID 0xFF, a device's own ops, which no contract takes: a global symbol, like the type IDs. */
 __attribute__((used)) const uint8_t sys_device__contract_0xFF = 0;
 
 /* ----------------------------------------------------------------------------
@@ -51,8 +57,13 @@ const sys_device_op_t* sys_device_type_op(uint8_t id, uint16_t op) {
 /* A remote device runs none of its type's hooks here: its hardware is its board's. SUSPEND / RESUME change only the
  * flag (this board stops writing to it), REMOVE frees only where it is. */
 
-// SUSPEND: the hook makes the hardware safe, the registry owns the flag (set even when the hook failed: a half-safe
-// device refuses writes).
+/**
+ * @brief SUSPEND (write): the type's suspend() hook makes the hardware safe, then the registry sets the flag. The flag
+ * is set even when the hook failed: a half-safe device refuses writes. A remote device runs no hook, only the flag.
+ * @param[in] args The op's payload (none)
+ * @param[out] out Unused
+ * @return The hook's error, else the error of setting the flag
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_SUSPEND) {
   const uint8_t id = CTX_ID;
   err_h err = sys_device_slot_is_remote(id) ? NULL : sys_device_slot_type(id)->suspend(sys_device_slot_instance(id));
@@ -60,7 +71,13 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_SUSPEND) {
   return err;
 }
 
-// RESUME: only while suspended; a failing hook leaves the device suspended.
+/**
+ * @brief RESUME (write): back to work. Does nothing unless the device is suspended; a failing resume() hook leaves the
+ * device suspended, else the flag is cleared.
+ * @param[in] args The op's payload (none)
+ * @param[out] out Unused
+ * @return The hook's error, else the error of clearing the flag
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESUME) {
   const uint8_t id = CTX_ID;
   if (!sys_device_slot_is_suspended(id)) {
@@ -72,8 +89,12 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESUME) {
   return sys_device_slot_set_suspended(id, false);
 }
 
-// Gives back what the device took (sys_device_res_add), the last added first. Every resource is released; the first
-// error is returned. The slot's lock is held and the driver's struct is still there.
+/**
+ * @brief Gives back what the device took (sys_device_res_add), the last added first. Every resource is released.
+ * The slot's lock is held and the driver's struct is still there.
+ * @param[in] id Device ID
+ * @return The first error of the releases; the others are still released
+ */
 static err_h release_resources(uint8_t id) {
   err_h err = NULL;
   sys_device_res_t* res = sys_device_slot_res_pop(id);
@@ -97,9 +118,15 @@ err_h sys_device_res_add(uint8_t owner, sys_device_res_t* res, sys_device_res_f 
   return err;
 }
 
-// REMOVE: refused for a board device and while other devices use it (sys_device_use). Otherwise the NOLOCK calls in flight are waited
-// for (the lock held, no new one starts), a device not suspended yet goes into its safe state (the type's suspend(),
-// its last state), its resources are released and the slot freed, even if a step failed.
+/**
+ * @brief REMOVE (write): refused for a board device and while other devices use it (sys_device_use). Otherwise the
+ * NOLOCK calls in flight are waited for (the lock held, no new one starts). A local device not suspended yet goes into
+ * its safe state (the type's suspend(), its last state) and its resources are released; a remote device only leaves
+ * the table. Then the slot is freed, even if a step failed, and the driver's struct is freed.
+ * @param[in] args The op's payload (none)
+ * @param[out] out Unused
+ * @return The first error of the steps; the slot is freed in any case
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_REMOVE) {
   const uint8_t id = CTX_ID;
   ERR_CHECK(!sys_device_slot_is_system(id), ERR_DEV_SYSTEM, .id = id);
@@ -146,12 +173,18 @@ err_h sys_device_list(cmd_out_t* out) {
 
 static err_h CONTRACT_SYS_DEVICE_r_OP_OPS(CMD_F_PARAMS);  // lists the table below, itself in it: defined after it
 
+/** @brief The registry's own ops, the same on every device: SUSPEND, RESUME, REMOVE (writes), INFO, OPS (reads). */
 static const sys_device_op_t k_registry_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_SUSPEND), OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESUME), OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_REMOVE),
     OP_ENTRY_R(CONTRACT_SYS_DEVICE, OP_INFO),    OP_ENTRY_R(CONTRACT_SYS_DEVICE, OP_OPS),
 };
 
-// An OPS row: [op u16][sides u8], for an op the device answers as a command (a local op is left out).
+/**
+ * @brief Appends one OPS row, [op u16][sides u8], for an op the device answers as a command (a local op is left out).
+ * @param[in]     row The op's row
+ * @param[in,out] out The answer being built
+ * @return NULL, or the error of the append
+ */
 static err_h append_op(const sys_device_op_t* row, cmd_out_t* out) {
   if ((row->flags & SYS_DEVICE_OP_LOCAL) != 0u) {
     return NULL;
@@ -161,8 +194,13 @@ static err_h append_op(const sys_device_op_t* row, cmd_out_t* out) {
   return cmd_append(out, &sides, sizeof(sides));
 }
 
-// OPS: the registry's ops, then the ones of the type this device runs (sys_device_type_op). The answer is a list, built
-// with cmd_append.
+/**
+ * @brief OPS (read): the registry's ops, then the ones of the type this device runs (sys_device_type_op). The answer
+ * is a list of OPS rows, built with cmd_append.
+ * @param[in]  args No key (the device's ID is the handler's ctx)
+ * @param[out] out  The list of rows
+ * @return NULL, or the error of an append
+ */
 OP_DECLARE_READ(CONTRACT_SYS_DEVICE, OP_OPS) {
   const uint8_t id = CTX_ID;
   const sys_device_type_t* type = sys_device_slot_type(id);
@@ -184,13 +222,18 @@ const sys_device_op_t* sys_device_registry_op(uint16_t op) {
 /* ----------------------------------------------------------------------------
  * Types: the linker set sys_device_types (SYS_DEVICE_TYPE_DEFINE, linker_set.h), const, in flash
  *
- * What the old checks of a type were hold already: a taken ID fails to link (SYS_DEVICE_TYPE_DECLARE), a missing or
- * mistyped hook to compile, an ID under SYS_DEVICE_TYPE_FIRST at its _Static_assert. Only a registry op in a type's
- * table is left, asserted where a type is found (CREATE).
+ * The checks of a type that come at build time need no code here: a taken ID fails to link (SYS_DEVICE_TYPE_DECLARE),
+ * a missing or mistyped hook fails to compile, an ID under SYS_DEVICE_TYPE_FIRST fails its _Static_assert. One check is
+ * left, asserted where a type is found (CREATE): a registry op in a type's table.
  * ------------------------------------------------------------------------- */
 
 LINKER_SET_DEFINE(sys_device_types, sys_device_type_entry_t);
 
+/**
+ * @brief Whether a type's op table has a registry op (SUSPEND, RESUME, REMOVE, INFO, OPS); a type may not.
+ * @param[in] type The type to check
+ * @return true when the table has one
+ */
 static bool has_registry_op(const sys_device_type_t* type) {
   for (uint32_t i = 0; i < ARRAY_LEN(k_registry_ops); i++) {
     if (find_row(type->ops, type->op_count, k_registry_ops[i].op) != NULL) {
@@ -221,7 +264,7 @@ uint16_t sys_device_type_id(const sys_device_type_t* type) {
 }
 
 /* ----------------------------------------------------------------------------
- * CREATE: not a row of the table above, it has no device yet (CREATE_REMOTE: sys_device_remote.c)
+ * CREATE: not a row of the table above, it has no device yet (CREATE_REMOTE: sys_device_remote_slot.c)
  * ------------------------------------------------------------------------- */
 
 err_h sys_device_registry_create(uint8_t id, cmd_in_t in) {

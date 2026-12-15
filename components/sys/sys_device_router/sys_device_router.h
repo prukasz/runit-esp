@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_router.h
+ * @brief Router of MODULE_ID_SYS_DEVICE: remote frame header and module declaration for the device registry.
+ */
+
 #pragma once
 
 #include <stdint.h>

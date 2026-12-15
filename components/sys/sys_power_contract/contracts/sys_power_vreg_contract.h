@@ -1,3 +1,20 @@
+/**
+ * @file sys_power_vreg_contract.h
+ * @brief The regulator contract, VREG: 0x05xx, where 0x05 is the contract and xx its op. An adjustable regulator with
+ * one output.
+ *
+ * Voltage and current limit are the wanted settings: a device keeps them while the output is off and applies them
+ * when it is enabled. Values the chip can't reach are refused (ERR_RANGE), never clamped. Writes while suspended:
+ * ERR_DEV_SUSPENDED.
+ *
+ * - ENABLE: output on / off
+ * - VOLTAGE: output voltage in mV
+ * - CURRENT: output current limit in mA
+ * - Events: OVP, UVP, SCP, OCP, OTP, READY (VREG_EVENTS below)
+ *
+ * @usage ERR_TRY(SYS_DEVICE_SET(tps, CONTRACT_VREG, OP_VOLTAGE, .voltage_mV = 9000));
+ *        ERR_TRY(SYS_DEVICE_SET(tps, CONTRACT_VREG, OP_ENABLE, .enable = 1));
+ */
 #pragma once
 
 #include "sys_power_vreg_id.h"
@@ -6,19 +23,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/*
- * The regulator contract, VREG: 0x05xx, where 0x05 is the contract and xx its op. An adjustable regulator with one
- * output. Voltage and current limit are the wanted settings: a device keeps them while the output is off and applies
- * them when it is enabled. Values the chip can't reach are refused (ERR_RANGE), never clamped. Writes while
- * suspended: ERR_DEV_SUSPENDED.
- * ENABLE  - output on / off
- * VOLTAGE - output voltage in mV
- * CURRENT - output current limit in mA
- * Events  - OVP, OCP, SCP, READY (VREG_EVENTS below)
- * @usage ERR_TRY(SYS_DEVICE_SET(tps, CONTRACT_VREG, OP_VOLTAGE, .voltage_mV = 9000));
- *        ERR_TRY(SYS_DEVICE_SET(tps, CONTRACT_VREG, OP_ENABLE, .enable = 1));
- */
 
 /** @brief ENABLE args */
 typedef struct __attribute__((packed)) {
@@ -45,8 +49,10 @@ typedef struct __attribute__((packed)) {
 
 SYS_DEVICE_CONTRACT_DECLARE(CONTRACT_VREG, MODULE_ID_VREG)
 
-/* Events of the contract: source = the device, channel 0. Fault codes match sys_power_kind_e so the power manager maps
- * them automatically (no translation switch); READY (>= 0x10) is code flow (not a fault). */
+/**
+ * @brief Events of the contract: source = the device, channel 0. Fault codes match sys_power_kind_e so the power manager
+ * maps them automatically (no translation switch); READY (>= 0x10) is code flow (not a fault).
+ */
 #define VREG_EVENTS(X, P)                                                     \
   X(P, OVP,   SYS_POWER_KIND_OVP,          SYS_EVENT_NOTIFY, { int32_t mV; }) \
   X(P, UVP,   SYS_POWER_KIND_UVP,          SYS_EVENT_NOTIFY, { int32_t mV; }) \

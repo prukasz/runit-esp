@@ -1,3 +1,8 @@
+/**
+ * @file sys_power_manager_router.c
+ * @brief The handlers of the power manager's ops: the settings bound to the module's getters and setters, STATUS,
+ * MATRIX (its rows) and STOP.
+ */
 #include "sys_power_manager_router.h"
 
 #include "kconfig/sys_power_manager.h"
@@ -27,7 +32,11 @@ ROUTER_READ(PWRM, OP_MATRIX) {
   return cmd_reply(out, rows, (uint32_t)count * sizeof(rows[0]));
 }
 
-// Rows with no header, so not the table's fixed frame: `in` is the rows, a whole number of them.
+/**
+ * @brief The MATRIX write: rows with no header, so not the table's fixed frame. `in` is the rows, a whole number of them.
+ * @param[in] in The rows: a whole number of sys_power_response_row_t
+ * @return The error of sys_power_manager_set_matrix, or ERR_CMD_BAD_LEN for a partial row
+ */
 static err_h PWRM_w_OP_MATRIX(CMD_F_PARAMS) {
   (void)ctx;
   (void)out;
@@ -37,6 +46,7 @@ static err_h PWRM_w_OP_MATRIX(CMD_F_PARAMS) {
                                       (uint8_t)(in.len / sizeof(PWRM_value_OP_MATRIX_t)));
 }
 
+/** @brief The ops of this router, one entry per table row that has a handler. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY(PWRM, OP_CONFIG),        ROUTER_ENTRY_W(PWRM, OP_LAYOUT),
     ROUTER_ENTRY(PWRM, OP_PSU),           ROUTER_ENTRY(PWRM, OP_BATTERY),

@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_registry_internal.h
+ * @brief Private to the registry (sys_device): what sys_device_call needs of the registry's own part (types,
+ * CREATE, the registry's ops). The caller holds the lock of the slot `id`.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -8,11 +14,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Private to the registry (sys_device): what sys_device_call needs of the registry's own part (types,
- * CREATE, the registry's ops). The caller holds the lock of the slot `id`.
- */
 
 /**
  * @brief The side `dir` of a row.

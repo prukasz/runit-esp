@@ -1,9 +1,12 @@
+/**
+ * @file vm_time_unit.h
+ * @brief The time units of the blocks that count time (TIMER, PERIODIC, CLOCK): the unit of a preset or an uptime,
+ * and its length in ms.
+ */
 #pragma once
 #include <stdint.h>
 
-/* The time units of the blocks that count time (TIMER, PERIODIC, CLOCK): the unit of a preset or an uptime, and its
- * length in ms. */
-
+/** @brief The unit of a preset or an uptime (vm_timer_unit_e). */
 //#ref-enum @alias Time Unit
 typedef enum {
   VM_TIMER_UNIT_MS  = 0,  //@alias Milliseconds @short ms @description 1 ms
@@ -13,6 +16,11 @@ typedef enum {
   VM_TIMER_UNIT_CNT = 4,
 } vm_timer_unit_e;
 
+/**
+ * @brief The length of a time unit in ms: 1000 for SEC, 60000 for MIN, 3600000 for HR, else 1 (MS and any other value).
+ * @param[in] unit The unit, vm_timer_unit_e
+ * @return The unit's length in ms
+ */
 static inline uint64_t vm_timer_unit_scale_ms(uint8_t unit) {
   switch (unit) {
     case VM_TIMER_UNIT_SEC: return 1000ULL;

@@ -1,3 +1,11 @@
+/**
+ * @file router_queue.h
+ * @brief The commands of this board with their origin and their answers: the queue and the two tasks that run them (the
+ * work task and the urgent one), the router's port in the data matrix, and this board's calls. A command comes from the
+ * port (a frame, answered to the port it came from) or from this board's C (router_inject: answered to a callback,
+ * router_done_f). The routing itself, the handler type and the op tables are router.h's. router_queue.md.
+ */
+
 #pragma once
 
 #include "cmd.h"
@@ -13,17 +21,14 @@
 extern "C" {
 #endif
 
-/* The commands of this board with their origin and their answers: the queue and the two tasks that run them (the work
- * task and the urgent one), the router's port in the data matrix, and this board's calls. A command comes from the
- * port (a frame, answered to the port it came from) or from this board's C (router_inject: answered to a callback,
- * router_done_f). The routing itself, the handler type and the op tables are router.h's. ROUTER_QUEUE.MD. */
-
 /* ----------------------------------------------------------------------------
  * A command's flags and an answer's status
  * ------------------------------------------------------------------------- */
 
-/* A command's flags (cmd_req_t.flags): the one definition of them. The header's type byte carries them at these bits
-   (cmd.h, CMD_TYPE_FLAGS). */
+/**
+ * @brief A command's flags (cmd_req_t.flags), the one definition of them. The header's type byte carries them at the bits
+ * of CMD_TYPE_FLAGS (cmd.h).
+ */
 //#ref-defines router_flag @alias Request Flags @prefix ROUTER_FLAG_
 #define ROUTER_FLAG_URGENT  (1u << 0)  //@alias Urgent @description Runs on the urgent task, next to normal commands
 #define ROUTER_FLAG_NOREPLY (1u << 1)  //@alias No reply @description No answer; a failure goes to the errors stream
@@ -41,9 +46,11 @@ _Static_assert(ROUTER_STATUS_ERROR << 2 == CMD_TYPE_STATUS, "the type byte's sta
 
 /* A command: cmd_req_t (cmd_types.h, in utils: the errors component names it too). */
 
-/* The router's port (DATA_MATRIX.MD): frames in, [cmd_hdr_t][body]. A REQUEST is run and answered to the port it
-   came from (data_matrix_send_to); an ANSWER ends this board's call it answers (router_request). Linked with the
-   sessions' command sub-ports and the providers that carry commands with no session. */
+/**
+ * @brief The router's port in the data matrix (data_matrix.md): frames in, [cmd_hdr_t][body]. A REQUEST is run and
+ * answered to the port it came from (data_matrix_send_to); an ANSWER ends this board's call it answers (router_request).
+ * Linked with the sessions' command sub-ports and the providers that carry commands with no session.
+ */
 #define ROUTER_PORT DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_ROUTER)
 
 /* ----------------------------------------------------------------------------
@@ -72,7 +79,7 @@ typedef MUST_USE err_h (*router_done_f)(void* ctx, const cmd_req_t* cmd, uint8_t
  * @param[in] flags ROUTER_FLAG_URGENT, ROUTER_FLAG_NOREPLY.
  * @param[in] done  Where its answer goes; NULL: nowhere.
  * @param[in] ctx   Given to `done`.
- * @return NULL when queued; ERR_ROUTER_FRAME_LEN, ERR_ROUTER_QUEUE_FULL.
+ * @return NULL when queued; ERR_BAD_ARG (req.data is NULL), ERR_ROUTER_FRAME_LEN, ERR_ROUTER_QUEUE_FULL.
  */
 MUST_USE err_h router_inject(cmd_in_t req, uint8_t flags, router_done_f done, void* ctx);
 
@@ -82,11 +89,11 @@ MUST_USE err_h router_inject(cmd_in_t req, uint8_t flags, router_done_f done, vo
 
 /**
  * @brief Runs a command at the other end of a link and calls `cb` with its answer, as for a command the router ran.
- * Never blocks, any task (a device op too). A call slot keeps it under a new seq and the request goes out of the
- * router's port to `to` (NOWAIT) until its answer, on the task that brings it, ends the call. An ERROR's record has
- * ERR_REMOTE{board, seq} before that board's chain. No answer in the timeout: ERROR with this board's record of
- *    ERR_ROUTER_CALL_TIMEOUT; router_request_fail_to(to): of ERR_ROUTER_CALL_DOWN (on the board timers' task, or the
- *    caller's of router_request_fail_to).
+ * Never blocks, on any task (a device op too). A call slot keeps the call under a new seq, and the request goes out of
+ * the router's port to `to` (NOWAIT). The answer, on the task that brings it, ends the call. An ERROR answer's record
+ * has ERR_REMOTE{board, seq} before that board's chain. With no answer in time the call ends with ERROR and this board's
+ * record of ERR_ROUTER_CALL_TIMEOUT, on the board timers' task. router_request_fail_to(to) ends the calls of a link with
+ * ERR_ROUTER_CALL_DOWN, on the caller's task.
  * Every call out is answered. `cb`'s cmd is the call: its request (the first CONFIG_ERRORS_RECORD_REQ_MAX bytes), its
  * seq, src CMD_SRC_SELF.
  * @param[in] to         The port the request goes to (a session's command sub-port, sys_session_port).

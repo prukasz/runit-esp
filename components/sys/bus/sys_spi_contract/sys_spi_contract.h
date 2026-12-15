@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_spi_contract.h
  * @brief SPI contract (sys_spi_contract): the CONTRACT_SPI_OPERATIONS table, its argument structs and the
  *        client a chip's driver uses to reach its bus (sys_spi_dev_t and transfers).
  */
@@ -52,8 +52,9 @@ extern "C" {
  *        ERR_TRY(sys_spi_write(&c->spi, init_seq, sizeof init_seq));
  */
 
-#define SYS_SPI_CS_NONE 0xFFu /**< A chip without a CS line from the bus */
-/** Longest wait of XFER and DETACH for the chip's queue: half the registry's lock timeout (500) */
+/** @brief The chip select of a chip without a CS line from the bus (at most one per bus). */
+#define SYS_SPI_CS_NONE 0xFFu
+/** @brief Longest wait of XFER and DETACH for the chip's queue: half the registry's lock timeout (500 ms). */
 #define SYS_SPI_WAIT_MAX_MS 250u
 
 /**
@@ -67,8 +68,8 @@ typedef enum sys_spi_mode_e {
     SYS_SPI_MODE_3 = 3, //@alias Mode 3 @description CPOL 1, CPHA 1: idle high, sample on rising
 } sys_spi_mode_e;
 
-/* spi_xfer_t.flags; any other bit is ERR_BAD_ARG */
-#define SYS_SPI_XFER_DUPLEX (1u << 0) /**< rx read while tx is sent, tx_len == rx_len */
+/** @brief A flag of spi_xfer_t.flags: rx is read while tx is sent (tx_len == rx_len). Any other bit is ERR_BAD_ARG. */
+#define SYS_SPI_XFER_DUPLEX (1u << 0)
 
 /**
  * @brief From a transfer's ISR: set a GPIO (a display's D/C pin), give a semaphore, nothing else
@@ -175,7 +176,7 @@ MUST_USE err_h sys_spi_dev_attach(uint8_t owner, sys_spi_dev_t *dev, uint8_t bus
  * @param[in] dev  The chip
  * @param[in] data Bytes written
  * @param[in] len  Their count, at least 1
- * @return NULL, or the transfer's error
+ * @return NULL, ERR_BAD_ARG for a NULL buffer or a length of 0, ERR_SPI_DEV_NOT_ADDED, or the transfer's error
  */
 MUST_USE err_h sys_spi_write(const sys_spi_dev_t *dev, const uint8_t *data, size_t len);
 
@@ -184,7 +185,7 @@ MUST_USE err_h sys_spi_write(const sys_spi_dev_t *dev, const uint8_t *data, size
  * @param[in]  dev  The chip
  * @param[out] data Bytes read
  * @param[in]  len  Their count, at least 1
- * @return NULL, or the transfer's error
+ * @return NULL, ERR_BAD_ARG for a NULL buffer or a length of 0, ERR_SPI_DEV_NOT_ADDED, or the transfer's error
  */
 MUST_USE err_h sys_spi_read(const sys_spi_dev_t *dev, uint8_t *data, size_t len);
 
@@ -195,7 +196,7 @@ MUST_USE err_h sys_spi_read(const sys_spi_dev_t *dev, uint8_t *data, size_t len)
  * @param[in]  wlen  Their count, at least 1
  * @param[out] rdata Bytes read
  * @param[in]  rlen  Their count, at least 1
- * @return NULL, or the transfer's error
+ * @return NULL, ERR_BAD_ARG for a NULL buffer or a length of 0, ERR_SPI_DEV_NOT_ADDED, or the transfer's error
  */
 MUST_USE err_h sys_spi_write_read(const sys_spi_dev_t *dev, const uint8_t *wdata, size_t wlen,
                                   uint8_t *rdata, size_t rlen);
@@ -207,7 +208,7 @@ MUST_USE err_h sys_spi_write_read(const sys_spi_dev_t *dev, const uint8_t *wdata
  * @param[in]  tx  Bytes sent
  * @param[out] rx  Bytes received; may be `tx`
  * @param[in]  len Their count, at least 1
- * @return NULL, or the transfer's error
+ * @return NULL, ERR_BAD_ARG for a NULL buffer or a length of 0, ERR_SPI_DEV_NOT_ADDED, or the transfer's error
  */
 MUST_USE err_h sys_spi_transfer(const sys_spi_dev_t *dev, const uint8_t *tx, uint8_t *rx,
                                 size_t len);

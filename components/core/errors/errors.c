@@ -13,8 +13,10 @@
 
 ERR_MODULE_DEFINE(MODULE_ID_CORE, ERR_CORE_MAP)
 
-// Returned by err__new when the pool is empty and there is no cause to fall back on. Never freed (err_free skips it);
-// static, so its `next` and `info` are NULL.
+/**
+ * @brief The node err__new returns when the pool is empty and there is no cause to fall back on. Never freed (err_free
+ * skips it); static, so its `next` and `info` are NULL.
+ */
 static struct err s_pool_empty = {.tag = ERR_POOL_EMPTY};
 
 uint32_t err_tag(err_h e) {

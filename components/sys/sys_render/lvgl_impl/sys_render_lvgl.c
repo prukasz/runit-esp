@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_lvgl.c
  * @brief The render engine on LVGL 9.3: sys_render_driver.
  *        One display at a time (sys_render has one). Not tested in TDD.
  */
@@ -13,11 +13,11 @@
 #include "sys_render_lvgl_hooks.h"
 #include "sys_render_test_screen.h"
 
-/** @brief The pool given by set_pool, until the next one */
+/** @brief The pool given by set_pool; NULL once deinit has run */
 static void *s_pool;
-/** @brief Its size */
+/** @brief Its size in bytes */
 static uint32_t s_pool_bytes;
-/** @brief What display_create was given: flush, wait and their ctx */
+/** @brief The config display_create was given; its flush, wait and ctx serve the display callbacks */
 static sys_render_display_cfg_t s_cfg;
 /** @brief Bytes of a pixel of the display's format */
 static uint32_t s_bpp;
@@ -34,6 +34,11 @@ void sys_render_lvgl_assert_failed(void)
     abort();
 }
 
+/**
+ * @brief Prints an LVGL log line to stderr.
+ * @param[in] level The log level (unused)
+ * @param[in] text The line, with its newline
+ */
 static void log_cb(lv_log_level_t level, const char *text)
 {
     (void)level;
@@ -42,6 +47,13 @@ static void log_cb(lv_log_level_t level, const char *text)
 
 /* ---- the engine's display callbacks: through to sys_render's flush and wait ---- */
 
+/**
+ * @brief The engine's flush: sends the area's pixels through s_cfg.flush, or ends the flush at once when
+ * there is none.
+ * @param[in] disp The LVGL display
+ * @param[in] area The area to send, in display pixels
+ * @param[in] px_map The pixels of the area
+ */
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
     if (s_cfg.flush == NULL) {
@@ -56,6 +68,10 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
     s_cfg.flush(s_cfg.ctx, &w, px_map, len);
 }
 
+/**
+ * @brief The engine's wait: calls s_cfg.wait, which returns once the last flush is done.
+ * @param[in] disp The LVGL display (unused)
+ */
 static void flush_wait_cb(lv_display_t *disp)
 {
     (void)disp;
@@ -66,12 +82,24 @@ static void flush_wait_cb(lv_display_t *disp)
 
 /* ---- sys_render_driver_t ---- */
 
+/**
+ * @brief Stores the engine's pool; drv_init builds the LVGL heap on it.
+ * @param[in] pool The pool
+ * @param[in] pool_bytes Its size in bytes
+ */
 static void drv_set_pool(void *pool, uint32_t pool_bytes)
 {
     s_pool = pool;
     s_pool_bytes = pool_bytes;
 }
 
+/**
+ * @brief Starts LVGL on the pool: the first LV_MEM_SIZE bytes are its heap, the rest is added as a second
+ * pool. Sets the tick clock and the log output.
+ * @param[in] tick_ms The clock: returns the time in milliseconds
+ * @return false when there is no pool or its size is outside LV_MEM_SIZE .. LV_MEM_SIZE + LV_MEM_POOL_EXPAND_SIZE,
+ * or when the second pool cannot be added; true otherwise
+ */
 static bool drv_init(uint32_t (*tick_ms)(void))
 {
     if (s_pool == NULL || s_pool_bytes < LV_MEM_SIZE ||
@@ -89,6 +117,7 @@ static bool drv_init(uint32_t (*tick_ms)(void))
     return true;
 }
 
+/** @brief Clears the test screen's references, stops LVGL (which frees its timers) and forgets the pool. */
 static void drv_deinit(void)
 {
     sys_render_lvgl_clear_test_screen(false);
@@ -97,11 +126,20 @@ static void drv_deinit(void)
     s_pool_bytes = 0;
 }
 
+/**
+ * @brief One LVGL render round.
+ * @return Milliseconds until LVGL's next timer is due
+ */
 static uint32_t drv_timer_handler(void)
 {
     return lv_timer_handler();
 }
 
+/**
+ * @brief Makes the LVGL display: its size, colour format, draw buffers, flush callbacks and refresh period.
+ * @param[in] cfg The display config from sys_render
+ * @return The LVGL display, or NULL when LVGL cannot make it
+ */
 static void *drv_display_create(const sys_render_display_cfg_t *cfg)
 {
     lv_display_t *disp = lv_display_create(cfg->w, cfg->h);
@@ -121,6 +159,10 @@ static void *drv_display_create(const sys_render_display_cfg_t *cfg)
     return disp;
 }
 
+/**
+ * @brief Deletes the test screen's timer and the LVGL display, and clears the stored config.
+ * @param[in] disp The LVGL display made by drv_display_create
+ */
 static void drv_display_delete(void *disp)
 {
     sys_render_lvgl_clear_test_screen(true);
@@ -128,6 +170,11 @@ static void drv_display_delete(void *disp)
     memset(&s_cfg, 0, sizeof(s_cfg));
 }
 
+/**
+ * @brief Sets the rotation of the LVGL display.
+ * @param[in] disp The LVGL display
+ * @param[in] rotation 0..3, as in sys_display_orientation_e
+ */
 static void drv_display_set_rotation(void *disp, uint8_t rotation)
 {
     /* sys_display_orientation_e 0..3 is lv_display_rotation_t 0..3: the panel turns the picture
@@ -135,11 +182,16 @@ static void drv_display_set_rotation(void *disp, uint8_t rotation)
     lv_display_set_rotation((lv_display_t *)disp, (lv_display_rotation_t)rotation);
 }
 
+/**
+ * @brief Tells LVGL that the flush is done, so it may draw the next area.
+ * @param[in] disp The LVGL display
+ */
 static void drv_display_flush_ready(void *disp)
 {
     lv_display_flush_ready((lv_display_t *)disp);
 }
 
+/** @brief Marks the active screen as invalid, so the whole screen is drawn again. */
 static void drv_invalidate_screen(void)
 {
     lv_obj_t *screen = lv_screen_active();
@@ -148,6 +200,10 @@ static void drv_invalidate_screen(void)
     }
 }
 
+/**
+ * @brief The largest free block of the LVGL heap.
+ * @return Bytes of the largest free block
+ */
 static uint32_t drv_pool_free_biggest(void)
 {
     lv_mem_monitor_t mon = {0};

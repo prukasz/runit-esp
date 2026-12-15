@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_dc_motor.c
+ * @brief The DC motor device block (VM_BLK_DC_MOTOR): the operations of the DC motor device itself, on the shared engine.
+ */
 #include "vm_block_device.h"
 
 /*
@@ -34,6 +38,7 @@
 #define OWN_DC_MOTOR_OP_STALLED SYS_DEVICE_OWN_OP(0x07)
 #define DC_MOTOR_SPEED_MAX      1000  // 100 % in tenths
 
+/** @brief The DC motor operations the block runs: SPEED (CHANGE), STOP, BRAKE and COAST (EDGE), OUTPUT, CURRENT and STALLED (READ). */
 static const vm_dev_op_t k_ops[] = {
     {.op = OWN_DC_MOTOR_OP_SPEED,
      .act = VM_DEV_ACT_CHANGE,

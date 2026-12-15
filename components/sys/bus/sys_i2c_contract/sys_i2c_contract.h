@@ -1,3 +1,8 @@
+/**
+ * @file sys_i2c_contract.h
+ * @brief The I2C contract (sys_i2c_contract): the CONTRACT_I2C_OPERATIONS table, its argument structs and the client a
+ * chip's driver uses to reach its bus (sys_i2c_dev_t and transfers).
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -40,8 +45,11 @@ extern "C" {
  *        ERR_TRY(sys_i2c_reg_update(&c->i2c, REG_MODE1, MODE1_AI, MODE1_AI));
  */
 
-#define SYS_I2C_ADDR_MAX        0x7Fu  // 7-bit addresses
-#define SYS_I2C_SCAN_ADDR_FIRST 0x08u  // 0x00-0x07 and 0x78-0x7F are reserved addresses
+/** @brief The highest 7-bit address. */
+#define SYS_I2C_ADDR_MAX        0x7Fu
+/** @brief The first address a SCAN probes (0x00-0x07 are reserved). */
+#define SYS_I2C_SCAN_ADDR_FIRST 0x08u
+/** @brief The last address a SCAN probes (0x78-0x7F are reserved). */
 #define SYS_I2C_SCAN_ADDR_LAST  0x77u
 
 /**
@@ -96,7 +104,8 @@ typedef struct __attribute__((packed)) {
   uint8_t reg;   /**< Register address */
 } i2c_raw_t;
 
-#define SYS_I2C_RAW_SPEED_HZ 100000u  // the clock of RAW's one transfer
+/** @brief The clock of RAW's one transfer, in Hz. */
+#define SYS_I2C_RAW_SPEED_HZ 100000u
 
 /**
  * @brief The contract, once: X(P, OP_NAME, op number, key_t, value_t, flags). Sides: ATTACH W, DETACH W, XFER W,
@@ -147,19 +156,84 @@ MUST_USE err_h sys_i2c_dev_attach(uint8_t owner, sys_i2c_dev_t* dev, uint8_t bus
  * create() and suspend() too): the bus refuses a transfer from anyone else (ERR_I2C_NOT_OWNER). The register helpers
  * wrap them in ERR_I2C_REG. */
 
+/**
+ * @brief Writes `len` bytes to the chip, as one transfer.
+ * @param[in] dev  The attached chip
+ * @param[in] data Bytes written
+ * @param[in] len  Their count, at least 1
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error
+ */
 MUST_USE err_h sys_i2c_write(const sys_i2c_dev_t* dev, const uint8_t* data, size_t len);
+
+/**
+ * @brief Reads `len` bytes from the chip, as one transfer.
+ * @param[in]  dev  The attached chip
+ * @param[out] data Bytes read
+ * @param[in]  len  Their count, at least 1
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error
+ */
 MUST_USE err_h sys_i2c_read(const sys_i2c_dev_t* dev, uint8_t* data, size_t len);
-/** @brief Write, repeated start, read */
+
+/**
+ * @brief Writes `wlen` bytes, then reads `rlen` bytes, with a repeated start.
+ * @param[in]  dev   The attached chip
+ * @param[in]  wdata Bytes written
+ * @param[in]  wlen  Their count, at least 1
+ * @param[out] rdata Bytes read
+ * @param[in]  rlen  Their count, at least 1
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error
+ */
 MUST_USE err_h sys_i2c_write_read(const sys_i2c_dev_t* dev, const uint8_t* wdata, size_t wlen, uint8_t* rdata,
                                   size_t rlen);
 
-/** @brief The register byte and `len` bytes of data, as one transfer from two buffers (no copy) */
+/**
+ * @brief The register byte and `len` bytes of data, as one transfer from two buffers (no copy).
+ * @param[in] dev  The attached chip
+ * @param[in] reg  The register address
+ * @param[in] data Bytes written after the register byte
+ * @param[in] len  Their count, at least 1
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error wrapped in ERR_I2C_REG
+ */
 MUST_USE err_h sys_i2c_reg_write(const sys_i2c_dev_t* dev, uint8_t reg, const uint8_t* data, size_t len);
-/** @brief The register byte, repeated start, `len` bytes read */
+
+/**
+ * @brief The register byte, repeated start, then `len` bytes read.
+ * @param[in]  dev  The attached chip
+ * @param[in]  reg  The register address
+ * @param[out] data Bytes read
+ * @param[in]  len  Their count, at least 1
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error wrapped in ERR_I2C_REG
+ */
 MUST_USE err_h sys_i2c_reg_read(const sys_i2c_dev_t* dev, uint8_t reg, uint8_t* data, size_t len);
+
+/**
+ * @brief Reads a 16-bit register value: two bytes, in the byte order `order`.
+ * @param[in]  dev   The attached chip
+ * @param[in]  reg   The register address
+ * @param[out] val   The value
+ * @param[in]  order SYS_I2C_BE or SYS_I2C_LE
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error wrapped in ERR_I2C_REG
+ */
 MUST_USE err_h sys_i2c_reg_read_u16(const sys_i2c_dev_t* dev, uint8_t reg, uint16_t* val, sys_i2c_order_e order);
+
+/**
+ * @brief Writes a 16-bit register value: two bytes, in the byte order `order`.
+ * @param[in] dev   The attached chip
+ * @param[in] reg   The register address
+ * @param[in] val   The value
+ * @param[in] order SYS_I2C_BE or SYS_I2C_LE
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or the transfer's error wrapped in ERR_I2C_REG
+ */
 MUST_USE err_h sys_i2c_reg_write_u16(const sys_i2c_dev_t* dev, uint8_t reg, uint16_t val, sys_i2c_order_e order);
-/** @brief Read, (r & ~mask) | (val & mask), write: two transfers */
+
+/**
+ * @brief Read, (r & ~mask) | (val & mask), write: two transfers.
+ * @param[in] dev  The attached chip
+ * @param[in] reg  The register address
+ * @param[in] mask The bits to change
+ * @param[in] val  Their new values (only the bits under the mask are used)
+ * @return NULL, ERR_BAD_ARG or ERR_I2C_DEV_NOT_ADDED, or a transfer's error wrapped in ERR_I2C_REG
+ */
 MUST_USE err_h sys_i2c_reg_update(const sys_i2c_dev_t* dev, uint8_t reg, uint8_t mask, uint8_t val);
 
 #ifdef __cplusplus

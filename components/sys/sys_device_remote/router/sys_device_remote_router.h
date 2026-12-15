@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_remote_router.h
+ * @brief The command router of the remote devices module: the ops SUBSCRIBE and UNSUBSCRIBE under MODULE_ID_REMOTE.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -9,11 +14,11 @@
 extern "C" {
 #endif
 
-/* Ops under root key MODULE_ID_REMOTE = 0x31 (SYS_DEVICE_REMOTE.MD "Remote"), packed, little-endian; contract_remote.json
+/* Ops under root key MODULE_ID_REMOTE = 0x31 (sys_device_remote.md "Remote"), packed, little-endian; contract_remote.json
  * names them. The subscriber is the command's src: no frame names a peer. The router registers itself
  * (ROUTER_MODULE_REGISTER). */
 
-/** @brief SUBSCRIBE / UNSUBSCRIBE args */
+/** @brief SUBSCRIBE / UNSUBSCRIBE args: the device of this board. */
 typedef struct __attribute__((packed)) {
   uint8_t id;  /**< A device of this board */
 } sys_device_remote_ref_t;

@@ -1,3 +1,8 @@
+/**
+ * @file sys_session_router.c
+ * @brief Remote interface of sys_session (router/sys_session_router.h): maps SESSION_OPERATIONS onto
+ *        sys_session_* and self-registers under MODULE_ID_SESSION.
+ */
 #include "sys_session_router.h"
 
 #include "board_id.h"
@@ -42,6 +47,7 @@ ROUTER_WRITE_TAIL(SESSION, OP_FORWARD) {
   return NULL;
 }
 
+/** @brief The ops this router serves: ROUTER_ENTRY gives an op its read and write, _R read only, _W write only */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY(SESSION, OP_ID),
     ROUTER_ENTRY_R(SESSION, OP_PEERS),

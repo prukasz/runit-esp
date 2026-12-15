@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_errors.h
+ * @brief The power subsystem's error map (ERR_SYS_POWER_MAP, module MODULE_ID_SYS_POWER).
+ */
 #pragma once
 
 #include "errors.h"
@@ -5,7 +9,7 @@
 
 /* ----------------------------------------------------------------------------
  * Errors (module MODULE_ID_SYS_POWER): what a power device reports besides the
- * shared ones in sys_device.h (RANGE, SUSPENDED).
+ * shared ones (ERR_RANGE, ERR_DEV_SUSPENDED).
  * ------------------------------------------------------------------------- */
 
 #define ERR_SYS_POWER_MAP(X, M)                                                                                                                                          \

@@ -1,7 +1,10 @@
-/*
- * INA3221: three-channel shunt and bus voltage monitor over I2C. The whole device is this file: nothing includes it,
- * the rest of the firmware reaches it by its ID and the POWER_MONITOR contract (PMON): VOLTAGE, CURRENT, POWER and
- * ALERT, whose crossings are PMON_EV_OCP_WARNING / PMON_EV_OCP_CRITICAL from the chip's two alert pins.
+/**
+ * @file device_ina3221.c
+ * @brief INA3221: three-channel shunt and bus voltage monitor over I2C, type 0x0044.
+ *
+ * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID and the
+ * POWER_MONITOR contract (PMON): VOLTAGE, CURRENT, POWER and ALERT, whose crossings are PMON_EV_OCP_WARNING /
+ * PMON_EV_OCP_CRITICAL from the chip's two alert pins.
  *
  * A reversed shunt (`inverted_mask`) reads negative and the chip compares signed, so its alert is armed at -threshold:
  * the pin is low (the alert active) while the current is under the threshold and released over it. Such an alert is
@@ -18,17 +21,15 @@
 
 SYS_DEVICE_TYPE_DECLARE(INA3221, 0x0044)
 
-/*******************************************************************************
- * OWN_INA3221 : own operations
- *   OP_ALERT_PIN - an edge of an alert pin (LOCAL | ALWAYS | TAIL)
- ******************************************************************************/
+/** @brief OWN_INA3221 operations: OP_ALERT_PIN handles edges of an alert pin (LOCAL | ALWAYS | TAIL). */
 #define OWN_INA3221_OPERATIONS(X, P) \
   X(P, OP_ALERT_PIN, 0x00, cmd_none_t, sys_event_t, SYS_DEVICE_OP_LOCAL | SYS_DEVICE_OP_ALWAYS | SYS_DEVICE_OP_TAIL)
 
 SYS_DEVICE_OWN_DECLARE(OWN_INA3221)
 
+/** @brief INA3221 channel count and valid 7-bit I2C address range (A0 strap: GND / Vs+ / SDA / SCL). */
 #define INA3221_CHANNELS     3u
-#define INA3221_I2C_ADDR_MIN 0x40u  // the A0 strap (GND / Vs+ / SDA / SCL) selects 0x40..0x43
+#define INA3221_I2C_ADDR_MIN 0x40u
 #define INA3221_I2C_ADDR_MAX 0x43u
 
 /** @brief CREATE's struct (wire format). An alert pin not wired is SYS_IO_PIN_NONE. */
@@ -41,67 +42,107 @@ typedef struct __attribute__((packed)) {
   uint16_t shunt_mohm;    /**< Resistance of each channel's shunt in mOhm */
 } ina3221_cfg_t;
 
+/** @brief I2C bus rate. */
 #define I2C_SPEED_HZ 400000u
 
+/** @brief INA3221 register map. */
 #define REG_CONFIG     0x00u
-#define REG_SHUNT_1    0x01u  // + 2 per channel
-#define REG_BUS_1      0x02u  // + 2 per channel
-#define REG_CRITICAL_1 0x07u  // + 2 per channel
-#define REG_WARNING_1  0x08u  // + 2 per channel
+#define REG_SHUNT_1    0x01u  /**< + 2 per channel */
+#define REG_BUS_1      0x02u  /**< + 2 per channel */
+#define REG_CRITICAL_1 0x07u  /**< + 2 per channel */
+#define REG_WARNING_1  0x08u  /**< + 2 per channel */
 #define REG_MASK       0x0Fu
 
+/** @brief CONFIG and MASK register bit definitions. */
 #define CONFIG_DEFAULT   0x7127u
 #define CONFIG_RESET     0x8000u
-#define CONFIG_MODE_BITS 0x0007u  // continuous shunt + bus measurement
-#define MASK_CEN         (1u << 10)  // critical alert latch
-#define MASK_WEN         (1u << 11)  // warning alert latch
-#define MASK_CF_SHIFT    7u          // critical flags CF1..CF3 = bits 9..7 (channel 0 = bit 9)
-#define MASK_WF_SHIFT    3u          // warning flags WF1..WF3 = bits 5..3
+#define CONFIG_MODE_BITS 0x0007u     /**< Continuous shunt + bus measurement */
+#define MASK_CEN         (1u << 10)  /**< Critical alert latch */
+#define MASK_WEN         (1u << 11)  /**< Warning alert latch */
+#define MASK_CF_SHIFT    7u          /**< Critical flags CF1..CF3 = bits 9..7 (channel 0 = bit 9) */
+#define MASK_WF_SHIFT    3u          /**< Warning flags WF1..WF3 = bits 5..3 */
 
-#define UV_PER_LSB           40   // shunt voltage register: 40 uV per LSB
-#define MV_PER_LSB           8    // bus voltage register: 8 mV per LSB
-#define ALERT_HYSTERESIS_PCT 10   // a reversed-shunt alert re-arms this far back under its threshold
+/** @brief ADC LSB weights and reversed-shunt alert hysteresis. */
+#define UV_PER_LSB           40   /**< Shunt voltage register: 40 uV per LSB */
+#define MV_PER_LSB           8    /**< Bus voltage register: 8 mV per LSB */
+#define ALERT_HYSTERESIS_PCT 10   /**< Reversed-shunt alert re-arms this far back under its threshold */
 
+/** @brief Index into ina_t::pin[] and ina_t::inv[]. */
 enum { PIN_CRIT = 0, PIN_WARN = 1 };
 
+/** @brief State for a reversed-shunt channel armed on one of the alert pins. */
 typedef struct {
-  int8_t channel;  // reversed-shunt channel armed on the pin, -1 = none
-  bool over;       // that channel is over its threshold: the pin waits for its fall
-  int32_t threshold_mA;
+  int8_t channel;        /**< Reversed-shunt channel armed on the pin, or -1 = none */
+  bool over;             /**< Channel is currently above threshold: pin waits for falling edge */
+  int32_t threshold_mA;  /**< Positive trip threshold in mA */
 } inverted_t;
 
+/** @brief Driver context of one INA3221: I2C device, alert pin claims and reversed-shunt state. */
 typedef struct {
-  uint8_t id;
-  sys_i2c_dev_t i2c;
-  sys_io_claim_t pin[2];  // PIN_CRIT, PIN_WARN: both edges run OP_ALERT_PIN
-  inverted_t inv[2];
-  uint8_t inverted_mask;
-  uint16_t shunt_mohm;
-  uint16_t mask;          // MASK_WEN / MASK_CEN as written
+  uint8_t id;              /**< Device ID */
+  sys_i2c_dev_t i2c;       /**< Attached I2C device */
+  sys_io_claim_t pin[2];   /**< PIN_CRIT, PIN_WARN: both edges run OP_ALERT_PIN */
+  inverted_t inv[2];       /**< Reversed-shunt alert tracking per alert pin */
+  uint8_t inverted_mask;   /**< Bitmask of channels with inverted shunt wiring */
+  uint16_t shunt_mohm;     /**< Shunt resistance in mOhm */
+  uint16_t mask;           /**< MASK_WEN / MASK_CEN as written */
 } ina_t;
 
+/** @brief Device context type for OP_DECLARE_* handlers. */
 #define SYS_DEVICE_CTX ina_t
 
 /* ---- Chip access ---- */
 
+/**
+ * @brief Reads a 16-bit big-endian INA3221 register.
+ * @param[in]  c   Driver context.
+ * @param[in]  reg Register address.
+ * @param[out] val Register value.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_read(ina_t* c, uint8_t reg, uint16_t* val) {
   return sys_i2c_reg_read_u16(&c->i2c, reg, val, SYS_I2C_BE);
 }
 
+/**
+ * @brief Writes a 16-bit big-endian INA3221 register.
+ * @param[in] c   Driver context.
+ * @param[in] reg Register address.
+ * @param[in] val Value to write.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_write(ina_t* c, uint8_t reg, uint16_t val) {
   return sys_i2c_reg_write_u16(&c->i2c, reg, val, SYS_I2C_BE);
 }
 
+/**
+ * @brief Switches continuous shunt/bus conversions on or into power-down mode.
+ * @param[in] c  Driver context.
+ * @param[in] on true for continuous conversions, false for power-down.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_set_measuring(ina_t* c, bool on) {
   return chip_write(c, REG_CONFIG, on ? CONFIG_DEFAULT : (uint16_t)(CONFIG_DEFAULT & ~CONFIG_MODE_BITS));
 }
 
-// A latched alert (normal polarity) holds its pin until MASK is read; a reversed-shunt alert is transparent.
+/**
+ * @brief Programs REG_MASK latch bits: normal-polarity alerts latch until MASK is read; reversed-shunt alerts stay
+ * transparent.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_set_latches(ina_t* c) {
   c->mask = (uint16_t)((c->inv[PIN_WARN].channel < 0 ? MASK_WEN : 0) | (c->inv[PIN_CRIT].channel < 0 ? MASK_CEN : 0));
   return chip_write(c, REG_MASK, c->mask);
 }
 
+/**
+ * @brief Reads bus voltage of channel `ch` in millivolts.
+ * @param[in]  c  Driver context.
+ * @param[in]  ch Channel index (0..2).
+ * @param[out] mV Bus voltage in mV.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_read_bus_mV(ina_t* c, uint8_t ch, int32_t* mV) {
   uint16_t raw;
   ERR_TRY(chip_read(c, (uint8_t)(REG_BUS_1 + ch * 2u), &raw));
@@ -109,7 +150,13 @@ static err_h chip_read_bus_mV(ina_t* c, uint8_t ch, int32_t* mV) {
   return NULL;
 }
 
-// The current as the board sees it: negated for a reversed shunt.
+/**
+ * @brief Reads current on channel `ch` in milliamps, negated for channels marked in `inverted_mask`.
+ * @param[in]  c  Driver context.
+ * @param[in]  ch Channel index (0..2).
+ * @param[out] mA Signed current in mA.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_read_current_mA(ina_t* c, uint8_t ch, int32_t* mA) {
   uint16_t raw;
   ERR_TRY(chip_read(c, (uint8_t)(REG_SHUNT_1 + ch * 2u), &raw));
@@ -120,13 +167,25 @@ static err_h chip_read_current_mA(ina_t* c, uint8_t ch, int32_t* mA) {
   return NULL;
 }
 
-// The limit register of an alert, in the chip's terms (signed, before the reversal).
+/**
+ * @brief Writes a signed current limit register in the chip's native polarity (before shunt reversal).
+ * @param[in] c   Driver context.
+ * @param[in] ch  Channel index (0..2).
+ * @param[in] pin PIN_CRIT or PIN_WARN.
+ * @param[in] mA  Limit in mA.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_set_limit(ina_t* c, uint8_t ch, int pin, int32_t mA) {
   const int32_t raw = mA * c->shunt_mohm / UV_PER_LSB;
   return chip_write(c, (uint8_t)((pin == PIN_CRIT ? REG_CRITICAL_1 : REG_WARNING_1) + ch * 2u),
                     (uint16_t)((int16_t)raw << 3));
 }
 
+/**
+ * @brief Resets the INA3221 to defaults, clears reversed-shunt alert state, arms latches and starts measuring.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_reset(ina_t* c) {
   c->inv[0] = c->inv[1] = (inverted_t){.channel = -1};
   ERR_TRY(chip_write(c, REG_CONFIG, CONFIG_DEFAULT | CONFIG_RESET));
@@ -134,6 +193,14 @@ static err_h chip_reset(ina_t* c) {
   return chip_set_measuring(c, true);
 }
 
+/**
+ * @brief Publishes a PMON_EV_OCP_CRITICAL or PMON_EV_OCP_WARNING event for channel `ch`.
+ * @param[in] c   Driver context.
+ * @param[in] pin PIN_CRIT or PIN_WARN.
+ * @param[in] ch  Channel index (0..2).
+ * @param[in] mA  Measured current in mA.
+ * @return NULL on success, or event publish error.
+ */
 static err_h publish(ina_t* c, int pin, uint8_t ch, int32_t mA) {
   return pin == PIN_CRIT ? SYS_EVENT_PUBLISH(PMON_EV_OCP_CRITICAL, c->id, ch, .mA = mA)
                          : SYS_EVENT_PUBLISH(PMON_EV_OCP_WARNING, c->id, ch, .mA = mA);
@@ -141,11 +208,18 @@ static err_h publish(ina_t* c, int pin, uint8_t ch, int32_t mA) {
 
 /* ---- POWER_MONITOR contract ---- */
 
+/**
+ * @brief Validates that channel `ch` is within `0..INA3221_CHANNELS - 1`.
+ * @param[in] c  Driver context.
+ * @param[in] ch Channel index.
+ * @return NULL when valid, or ERR_POWER_BAD_CHANNEL.
+ */
 static err_h check_channel(const ina_t* c, uint8_t ch) {
   ERR_CHECK(ch < INA3221_CHANNELS, ERR_POWER_BAD_CHANNEL, .id = c->id, .channel = ch);
   return NULL;
 }
 
+/** @brief CONTRACT_PMON OP_VOLTAGE (read): returns bus voltage in mV for the channel. */
 OP_DECLARE_READ(CONTRACT_PMON, OP_VOLTAGE) {
   ERR_TRY(check_channel(c, args->channel));
   int32_t mV;
@@ -153,6 +227,7 @@ OP_DECLARE_READ(CONTRACT_PMON, OP_VOLTAGE) {
   return CMD_REPLY(CONTRACT_PMON, OP_VOLTAGE, mV);
 }
 
+/** @brief CONTRACT_PMON OP_CURRENT (read): returns signed channel current in mA. */
 OP_DECLARE_READ(CONTRACT_PMON, OP_CURRENT) {
   ERR_TRY(check_channel(c, args->channel));
   int32_t mA;
@@ -160,6 +235,7 @@ OP_DECLARE_READ(CONTRACT_PMON, OP_CURRENT) {
   return CMD_REPLY(CONTRACT_PMON, OP_CURRENT, mA);
 }
 
+/** @brief CONTRACT_PMON OP_POWER (read): returns channel power in mW computed in 64 bits. */
 OP_DECLARE_READ(CONTRACT_PMON, OP_POWER) {
   ERR_TRY(check_channel(c, args->channel));
   int32_t mV, mA;
@@ -168,11 +244,10 @@ OP_DECLARE_READ(CONTRACT_PMON, OP_POWER) {
   return CMD_REPLY(CONTRACT_PMON, OP_POWER, sys_power_mW(mV, mA));
 }
 
-/*******************************************************************************
- * CONTRACT_PMON : OP_ALERT (write)
- * Normal polarity: the limit register, latched. Reversed shunt: the limit at
- * -threshold on a pin of its own (see the top of the file).
- ******************************************************************************/
+/**
+ * @brief CONTRACT_PMON OP_ALERT (write): configures warning/critical OCP alert threshold; normal polarity uses latched
+ * limit registers, reversed shunt uses transparent alert at -threshold on its own pin.
+ */
 OP_DECLARE_WRITE(CONTRACT_PMON, OP_ALERT) {
   const uint8_t ch = args->channel;
   ERR_TRY(check_channel(c, ch));
@@ -196,7 +271,12 @@ OP_DECLARE_WRITE(CONTRACT_PMON, OP_ALERT) {
 
 /* ---- Alert pins ---- */
 
-// A normal-polarity pin fell: every flagged channel published (the flags clear on this read).
+/**
+ * @brief Handles a falling edge on a normal-polarity alert pin: reads REG_MASK (clearing latches) and publishes each
+ * flagged channel.
+ * @param[in] c Driver context.
+ * @return First error encountered, or NULL.
+ */
 static err_h on_flags(ina_t* c) {
   uint16_t mask;
   ERR_TRY(chip_read(c, REG_MASK, &mask));
@@ -222,8 +302,14 @@ static err_h on_flags(ina_t* c) {
   return err;
 }
 
-// A reversed-shunt pin: its rise is the excursion (published, the limit moved down by the hysteresis), its fall the
-// current back under it (the threshold armed again).
+/**
+ * @brief Handles an edge on a reversed-shunt alert pin: rising edge publishes the excursion and lowers the limit by
+ * hysteresis; falling edge re-arms the original threshold.
+ * @param[in,out] c      Driver context.
+ * @param[in]     pin    PIN_CRIT or PIN_WARN.
+ * @param[in]     rising true for rising edge, false for falling edge.
+ * @return First error encountered, or NULL.
+ */
 static err_h on_inverted(ina_t* c, int pin, bool rising) {
   inverted_t* inv = &c->inv[pin];
   const uint8_t ch = (uint8_t)inv->channel;
@@ -243,10 +329,7 @@ static err_h on_inverted(ina_t* c, int pin, bool rising) {
   return err;
 }
 
-/*******************************************************************************
- * OWN_INA3221 : OP_ALERT_PIN (event, LOCAL | ALWAYS | TAIL)
- * Nothing while suspended: the chip is powered down.
- ******************************************************************************/
+/** @brief OWN_INA3221 OP_ALERT_PIN (event, LOCAL | ALWAYS | TAIL): processes alert pin edges (no-op while suspended). */
 OP_DECLARE_EVENT(OWN_INA3221, OP_ALERT_PIN) {
   if (sys_device_self_suspended()) {
     return NULL;
@@ -267,23 +350,36 @@ OP_DECLARE_EVENT(OWN_INA3221, OP_ALERT_PIN) {
 
 /* ---- Lifecycle ---- */
 
-/*******************************************************************************
- * CONTRACT_SYS_DEVICE : OP_RESET (write)
- * The chip's defaults: every limit off, alerts latched, measuring.
- ******************************************************************************/
+/** @brief CONTRACT_SYS_DEVICE OP_RESET (write): restores chip defaults (limits off, alerts latched, measuring). */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return chip_reset(c);
 }
 
-// Power-down; readings answer the last conversion.
+/**
+ * @brief Suspends the INA3221 into power-down mode (readings return the last conversion).
+ * @param[in] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h suspend(ina_t* c) {
   return chip_set_measuring(c, false);
 }
 
+/**
+ * @brief Resumes continuous shunt and bus conversions.
+ * @param[in] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h resume(ina_t* c) {
   return chip_set_measuring(c, true);
 }
 
+/**
+ * @brief Creates an INA3221 monitor: attaches I2C, resets the chip and claims optional alert pins on both edges.
+ * @param[in]  id  Device ID.
+ * @param[out] c   Driver context.
+ * @param[in]  cfg Configuration struct.
+ * @return NULL on success, or init error.
+ */
 static err_h create(uint8_t id, ina_t* c, const ina3221_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->i2c_addr, INA3221_I2C_ADDR_MIN, INA3221_I2C_ADDR_MAX);
   ERR_CHECK_RANGE(cfg->inverted_mask, 0, 0x07);
@@ -302,6 +398,7 @@ static err_h create(uint8_t id, ina_t* c, const ina3221_cfg_t* cfg) {
   return NULL;
 }
 
+/** @brief Operations supported by INA3221: lifecycle reset, PMON contract and OWN_INA3221 OP_ALERT_PIN. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY_R(CONTRACT_PMON, OP_VOLTAGE),  OP_ENTRY_R(CONTRACT_PMON, OP_CURRENT),  OP_ENTRY_R(CONTRACT_PMON, OP_POWER),

@@ -1,3 +1,9 @@
+/**
+ * @file sys_watch_client.c
+ * @brief Client-side cached remote reads (sys_watch.h "Cached reads"): subscribes to remote watches, receives incoming
+ * PUSH entries on sys_watch_port, invalidates on writes and expires idle slots.
+ */
+
 #include <string.h>
 
 #include "board_id.h"
@@ -14,44 +20,53 @@
 #include "sys_watch_router.h"
 #include "utils.h"
 
-#define IDLE_TICK_MS  100u
-#define PERIOD_MS     ((uint32_t)CONFIG_SYS_WATCH_READ_PERIOD_MS)
-#define PERIOD_TICKS  ((PERIOD_MS + SYS_WATCH_TICK_MS - 1u) / SYS_WATCH_TICK_MS)
-#define MAX_AGE_MS    (3u * PERIOD_MS)
+/** @brief Client-side watch polling, idle sweep and staleness thresholds. */
+#define IDLE_TICK_MS  100u                                                      /**< Idle-cleanup timer period (ms) */
+#define PERIOD_MS     ((uint32_t)CONFIG_SYS_WATCH_READ_PERIOD_MS)               /**< Remote watch period (ms) */
+#define PERIOD_TICKS  ((PERIOD_MS + SYS_WATCH_TICK_MS - 1u) / SYS_WATCH_TICK_MS) /**< Remote watch period in watch ticks */
+#define MAX_AGE_MS    (3u * PERIOD_MS)                                          /**< Age past which a cached entry is stale */
 
 _Static_assert(2u * PERIOD_TICKS <= UINT16_MAX, "CONFIG_SYS_WATCH_READ_PERIOD_MS in a watch's ticks");
 
+/** @brief Lifecycle state of a cached-read slot. */
 typedef enum {
-  SLOT_FREE = 0,
-  SLOT_ADDING,  // ADD is on its way, or is sent again by a read: entries are not taken (B3)
-  SLOT_ACTIVE,  // ADD answered OK: the entries of its watch are taken
+  SLOT_FREE = 0,  /**< Slot unused */
+  SLOT_ADDING,    /**< ADD is in flight or retried: incoming entries are ignored (B3) */
+  SLOT_ACTIVE,    /**< ADD answered OK: incoming entries for this watch are accepted */
 } slot_state_e;
 
-/* A cached read: the watch `index + 1` on `board`. */
+/** @brief Cached read state: watch `index + 1` on `board`. */
 typedef struct {
-  uint8_t state;     // slot_state_e
-  bool have;         // an entry came since ADD's OK
-  uint8_t status;    // of that entry: router_status_e
-  uint8_t board;
-  uint8_t req_len;
-  uint8_t gen;       // changes when the slot starts again: an ADD's answer from before is dropped
-  uint16_t len;       // bytes of the entry: only SYS_WATCH_COPY_MAX of them are kept, a longer one is ERR_CMD_OUT_FULL
-  uint32_t entry_ms;  // when the entry came, or ADD's OK while none has: what the slot holds is that old
-  uint32_t read_ms;   // the last sys_watch_read of it
-  uint32_t add_ms;    // the last ADD sent
-  uint8_t req[SYS_WATCH_READ_MAX];
-  uint8_t data[SYS_WATCH_COPY_MAX];
+  uint8_t state;                    /**< slot_state_e */
+  bool have;                        /**< True once an entry arrived since ADD's OK */
+  uint8_t status;                   /**< Entry's router_status_e */
+  uint8_t board;                    /**< Remote board ID */
+  uint8_t req_len;                  /**< Length of the watched read command */
+  uint8_t gen;                      /**< Generation counter: drops stale ADD replies */
+  uint16_t len;                     /**< Entry length in bytes (> SYS_WATCH_COPY_MAX yields ERR_CMD_OUT_FULL) */
+  uint32_t entry_ms;                /**< Timestamp of last entry or ADD OK */
+  uint32_t read_ms;                 /**< Timestamp of last sys_watch_read() call */
+  uint32_t add_ms;                  /**< Timestamp of last ADD request sent */
+  uint8_t req[SYS_WATCH_READ_MAX];  /**< Read command bytes */
+  uint8_t data[SYS_WATCH_COPY_MAX]; /**< Cached OK payload or error record */
 } slot_t;
 
-U_MUTEX_DEFINE(sys_watch_client_mutex);  // the slots: copies and a read's result, never held over a send
+/** @brief Mutex protecting s_cl.slots (never held across a session/matrix send). */
+U_MUTEX_DEFINE(sys_watch_client_mutex);
 
+/** @brief Client-side watch cache and idle cleanup timer in PSRAM BSS. */
 static struct {
-  slot_t slots[CONFIG_SYS_WATCH_CLIENT_MAX];
-  board_timer_t timer;
+  slot_t slots[CONFIG_SYS_WATCH_CLIENT_MAX];  /**< Cached-read slots */
+  board_timer_t timer;                        /**< Periodic idle-cleanup timer */
 } s_cl U_PSRAM_BSS;
 
+/** @brief Iterates over all client cached-read slots. */
 #define FOR_EACH_SLOT(s) for (slot_t* s = s_cl.slots; s < s_cl.slots + CONFIG_SYS_WATCH_CLIENT_MAX; s++)
 
+/**
+ * @brief Current uptime in milliseconds.
+ * @return Uptime in ms.
+ */
 static uint32_t now_ms(void) {
   return (uint32_t)board_time_uptime_ms();
 }
@@ -60,6 +75,15 @@ static uint32_t now_ms(void) {
  * ADD: its OK opens the slot for the watch's entries
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Callback for WATCH ADD replies: transitions matching SLOT_ADDING slots to SLOT_ACTIVE on ROUTER_STATUS_OK.
+ * @param[in] ctx    Packed slot index and generation (SYS_WATCH_CTX).
+ * @param[in] cmd    Unused.
+ * @param[in] status Reply router status.
+ * @param[in] data   Unused.
+ * @param[in] len    Unused.
+ * @return NULL.
+ */
 static err_h on_added(void* ctx, const cmd_req_t* cmd, uint8_t status, const uint8_t* data, uint32_t len) {
   (void)cmd;
   (void)data;
@@ -74,7 +98,14 @@ static err_h on_added(void* ctx, const cmd_req_t* cmd, uint8_t status, const uin
   return NULL;
 }
 
-// One that does not go, or is refused, is sent again by a read a period later.
+/**
+ * @brief Sends an asynchronous WATCH ADD request to `board`; failed or unacknowledged requests are retried on later
+ * reads.
+ * @param[in] slot Slot index (watch ID is `slot + 1`).
+ * @param[in] gen  Current slot generation.
+ * @param[in] board Remote board ID.
+ * @param[in] read Read command to watch.
+ */
 static void send_add(uint8_t slot, uint8_t gen, uint8_t board, cmd_in_t read) {
   const sys_watch_head_t head = {
       .id = (uint8_t)(slot + 1u),
@@ -93,8 +124,15 @@ static void send_add(uint8_t slot, uint8_t gen, uint8_t board, cmd_in_t read) {
  * Entries in (the driver's RX task), peers gone, reads not read any more
  * ------------------------------------------------------------------------- */
 
-// An entry from a board, [hdr PUSH, MODULE_ID_WATCH][owner][id][status][data]: this board's (`owner`) only; the
-// board is its src.
+/**
+ * @brief Data-matrix input handler for sys_watch_port: relays incoming entries to other linked consumers and stores
+ * entries owned by this board into matching active slots.
+ * @param[in] self   Module watch port.
+ * @param[in] from   Source port ID.
+ * @param[in] flags  Frame flags.
+ * @param[in] packet Raw watch PUSH packet (`[hdr][owner][id][status][data]`).
+ * @param[in] size   Packet size in bytes.
+ */
 static void on_entry(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* packet,
                      uint32_t size) {
   cmd_hdr_t hdr;
@@ -125,8 +163,13 @@ static void on_entry(data_matrix_port_t* self, data_matrix_port_id_t from, uint8
 
 data_matrix_port_t sys_watch_port = {.id = DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, MODULE_ID_WATCH), .in = on_entry};
 
-// A session ended (SESSION_EV_GONE, the peer is the event's source): the board's watches are gone with it, the next
-// read adds them again.
+/**
+ * @brief Event callback for SESSION_EV_GONE: marks cached slots for the disconnected peer as SLOT_ADDING so the next
+ * read re-adds their watches.
+ * @param[in] event Session event.
+ * @param[in] ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_gone(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const uint8_t peer = (uint8_t)event->key.source;
@@ -141,7 +184,11 @@ static err_h on_gone(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// A read nobody read for CONFIG_SYS_WATCH_IDLE_MS: its slot is free and its watch removed from its board.
+/**
+ * @brief Idle-timer callback: frees cached slots unread for CONFIG_SYS_WATCH_IDLE_MS and sends WATCH REMOVE to their
+ * remote boards.
+ * @param[in] arg Unused.
+ */
 static void on_idle_tick(void* arg) {
   (void)arg;
   FOR_EACH_SLOT(s) {
@@ -270,7 +317,7 @@ void sys_watch_stale(uint8_t board, cmd_in_t write, uint32_t target_len) {
   }
 }
 
-// Before app_main: the idle timer of the cached reads, the sessions' end and the port the entries come in at.
+/** @brief Constructor: starts the idle cleanup timer, subscribes to SESSION_EV_GONE and registers sys_watch_port. */
 __attribute__((constructor)) static void client_start(void) {
   uint16_t handle = 0;
   board_timer_init(&s_cl.timer, on_idle_tick, NULL);

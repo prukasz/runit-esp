@@ -1,3 +1,9 @@
+/**
+ * @file sys_i2c_contract.c
+ * @brief The I2C contract's client (sys_i2c_contract.h): every call is an operation of the chip's bus; nothing here knows
+ * how a bus is made.
+ */
+
 #include "sys_i2c_contract.h"
 
 #include "sys_device_driver.h"
@@ -6,23 +12,55 @@ ERR_MODULE_DEFINE(MODULE_ID_I2C, ERR_SYS_I2C_MAP)
 
 /* The client: every call is an op of the chip's bus. Nothing here knows how a bus is made. */
 
+/**
+ * @brief Checks that the chip pointer is set and that the chip is attached.
+ * @param dev The chip
+ * @return NULL, ERR_BAD_ARG for a NULL chip, or ERR_I2C_DEV_NOT_ADDED
+ */
 static err_h check_dev(const sys_i2c_dev_t* dev) {
   ERR_CHECK(dev != NULL, ERR_BAD_ARG);
   ERR_CHECK(dev->attached, ERR_I2C_DEV_NOT_ADDED, .bus = dev->bus, .addr = dev->addr);
   return NULL;
 }
 
+/**
+ * @brief One XFER op on the chip's bus: `w1` (then `w2`) written, then `rn` bytes read into `r`, as one transfer.
+ * @param dev The attached chip
+ * @param w1  First write buffer, or NULL
+ * @param n1  Its size
+ * @param w2  Second write buffer, sent after w1, or NULL
+ * @param n2  Its size
+ * @param r   Read buffer, or NULL
+ * @param rn  Bytes to read
+ * @return NULL, or the bus's error
+ */
 static err_h xfer(const sys_i2c_dev_t* dev, const uint8_t* w1, size_t n1, const uint8_t* w2, size_t n2, uint8_t* r,
                   size_t rn) {
   const i2c_xfer_t x = {.addr = dev->addr, .w1 = w1, .n1 = n1, .w2 = w2, .n2 = n2, .r = r, .rn = rn};
   return SYS_DEVICE_WRITE(dev->bus, CONTRACT_I2C, OP_XFER, &x);
 }
 
+/**
+ * @brief Writes the register byte and `len` bytes of data as one transfer.
+ * @param dev  The attached chip
+ * @param reg  The register address
+ * @param data The bytes after the register byte
+ * @param len  Their count
+ * @return NULL, or the transfer's error wrapped in ERR_I2C_REG
+ */
 static err_h reg_write(const sys_i2c_dev_t* dev, uint8_t reg, const uint8_t* data, size_t len) {
   err_h e = xfer(dev, &reg, 1, data, len, NULL, 0);
   return e != NULL ? ERR_WRAP(e, ERR_I2C_REG, .reg = reg, .write = 1) : NULL;
 }
 
+/**
+ * @brief Writes the register byte, then reads `len` bytes with a repeated start.
+ * @param dev  The attached chip
+ * @param reg  The register address
+ * @param data Bytes read
+ * @param len  Their count
+ * @return NULL, or the transfer's error wrapped in ERR_I2C_REG
+ */
 static err_h reg_read(const sys_i2c_dev_t* dev, uint8_t reg, uint8_t* data, size_t len) {
   err_h e = xfer(dev, &reg, 1, NULL, 0, data, len);
   return e != NULL ? ERR_WRAP(e, ERR_I2C_REG, .reg = reg, .write = 0) : NULL;
@@ -32,7 +70,11 @@ static err_h reg_read(const sys_i2c_dev_t* dev, uint8_t reg, uint8_t* data, size
  * A chip on a bus
  * ------------------------------------------------------------------------- */
 
-// The owner's resource: DETACH of an attached chip; not attached afterwards even when the bus failed.
+/**
+ * @brief The owner's resource: DETACH of an attached chip. The chip is not attached afterwards, even when the bus failed.
+ * @param arg The chip (sys_i2c_dev_t*)
+ * @return NULL, or the bus's DETACH error
+ */
 static err_h dev_release(void* arg) {
   sys_i2c_dev_t* dev = arg;
   if (!dev->attached) {

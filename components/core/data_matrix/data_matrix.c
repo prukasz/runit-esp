@@ -2,7 +2,7 @@
  * @file data_matrix.c
  * @brief The switch of the ports (data_matrix.h): the registered ports, each with the ports its output goes to, and
  * the sends, which hand a packet unchanged to their inputs (all of them, or all but one) or to one port by its name
- * (DATA_MATRIX.MD).
+ * (data_matrix.md).
  *
  * A port's targets are its own (at most CONFIG_DATA_MATRIX_TARGETS, as places in the table), so a send only copies
  * them under the spinlock, a few bytes, and calls them after it: a port's `in` never runs under the lock. What
@@ -21,21 +21,31 @@
 
 _Static_assert(CONFIG_DATA_MATRIX_PORTS < 0xFF, "a port's place is a u8, 0xFF is none");
 
+/** @brief The place of no port: a value no slot index takes. */
 #define PORT_NONE 0xFFu
 
-// A registered port and where its output goes: the places of its targets. A free place has `count` 0.
+/**
+ * @brief A registered port and where its output goes: the places of its targets. A free place has `count` 0.
+ */
 typedef struct {
-  data_matrix_port_t* port;  // NULL: a free place
-  uint8_t to[CONFIG_DATA_MATRIX_TARGETS];
-  uint8_t count;
+  data_matrix_port_t* port;                 /**< The registered port; NULL: a free place */
+  uint8_t to[CONFIG_DATA_MATRIX_TARGETS];   /**< The places of the ports its output goes to */
+  uint8_t count;                            /**< How many of `to` are in use */
 } slot_t;
 
+/** @brief A relaxed atomic store, for the fields that data_matrix_linked reads without the lock. */
 #define STORE(field, value) __atomic_store_n(&(field), (value), __ATOMIC_RELAXED)
 
+/** @brief The registered ports and their links, by place; the whole table is under s_lock. */
 static slot_t s_slots[CONFIG_DATA_MATRIX_PORTS];
+/** @brief Guards s_slots and the links; held for a few instructions only, never across an `in` call. */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
-// The place of the registered port with this name, PORT_NONE when there is none. Under the lock.
+/**
+ * @brief Finds the place of the registered port with this name. Called under s_lock.
+ * @param id The port's name.
+ * @return Its place in s_slots, PORT_NONE when no registered port has this name.
+ */
 static uint8_t find(data_matrix_port_id_t id) {
   for (uint8_t i = 0; i < CONFIG_DATA_MATRIX_PORTS; i++) {
     if (s_slots[i].port != NULL && s_slots[i].port->id == id) {
@@ -45,7 +55,12 @@ static uint8_t find(data_matrix_port_id_t id) {
   return PORT_NONE;
 }
 
-// The ports `self`'s output goes to, copied under the lock into `to`; 0 when `self` is not registered.
+/**
+ * @brief Copies the ports a registered port's output goes to, under s_lock, so they can be called after it is released.
+ * @param self The port whose targets are wanted.
+ * @param to   Receives the targets, up to CONFIG_DATA_MATRIX_TARGETS.
+ * @return How many targets were copied; 0 when `self` is not registered.
+ */
 static uint32_t targets(const data_matrix_port_t* self, data_matrix_port_t* to[CONFIG_DATA_MATRIX_TARGETS]) {
   uint32_t n = 0;
   portENTER_CRITICAL(&s_lock);

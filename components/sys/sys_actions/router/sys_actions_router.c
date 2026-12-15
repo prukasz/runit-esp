@@ -1,6 +1,13 @@
+/**
+ * @file sys_actions_router.c
+ * @brief The actions router handlers: exposes RUN, upload (BEGIN/WRITE/COMMIT/ABORT), READ, INFO, LIST and REMOVE over
+ * sys_actions.h.
+ */
+
 #include "sys_actions_router.h"
 
-#define LIST_MAX 48u  // IDs per answer, at most
+/** @brief Maximum number of record IDs returned in a single OP_LIST answer. */
+#define LIST_MAX 48u
 
 ROUTER_WRITE(ACTIONS, OP_RUN) {
   return sys_actions_run(args->id, false);
@@ -59,6 +66,7 @@ ROUTER_WRITE(ACTIONS, OP_REMOVE_ALL) {
   return sys_actions_remove_all();
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_W(ACTIONS, OP_RUN),     ROUTER_ENTRY_W(ACTIONS, OP_BEGIN),   ROUTER_ENTRY_W(ACTIONS, OP_WRITE),
     ROUTER_ENTRY_W(ACTIONS, OP_COMMIT),  ROUTER_ENTRY_R(ACTIONS, OP_READ),    ROUTER_ENTRY_R(ACTIONS, OP_INFO),

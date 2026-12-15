@@ -1,3 +1,8 @@
+/**
+ * @file vm_screen_template.c
+ * @brief The stored text templates of vm_screen_adapter: validation, the change test of their objects, and rendering
+ * of the text with its slots' values.
+ */
 #include "vm_screen_template.h"
 
 #include <math.h>
@@ -13,14 +18,17 @@
 _Static_assert(CONFIG_VM_SCREEN_TEMPLATES_MAX <= UINT8_MAX, "template index fits in u8");
 _Static_assert(CONFIG_VM_SCREEN_TEMPLATE_TEXT_MAX <= UINT8_MAX, "template text length fits in u8");
 
+/** @brief A stored text template: its slot descriptors and its UTF-8 text with the slot markers. */
 typedef struct {
-  uint8_t slot_n;
-  uint8_t text_len;
-  vm_screen_slot_t slots[CONFIG_VM_SCREEN_TEMPLATE_SLOTS_MAX];
-  uint8_t text[CONFIG_VM_SCREEN_TEMPLATE_TEXT_MAX];
+  uint8_t slot_n;                                         /**< Slots used (1 .. CONFIG_VM_SCREEN_TEMPLATE_SLOTS_MAX) */
+  uint8_t text_len;                                       /**< Bytes of `text` */
+  vm_screen_slot_t slots[CONFIG_VM_SCREEN_TEMPLATE_SLOTS_MAX]; /**< One per marker, in the text's order */
+  uint8_t text[CONFIG_VM_SCREEN_TEMPLATE_TEXT_MAX];       /**< Literal UTF-8 bytes, markers (0xFF) included */
 } template_entry_t;
 
+/** @brief The stored templates: s_templates[0 .. s_templates_n - 1]. */
 static U_PSRAM_BSS template_entry_t s_templates[CONFIG_VM_SCREEN_TEMPLATES_MAX];
+/** @brief Templates in use. */
 static uint32_t s_templates_n;
 
 void vm_screen_template_clear(void) {
@@ -115,7 +123,15 @@ bool vm_screen_number(uint8_t type, const uint8_t *p, double *out) {
   }
 }
 
-// Appends what fits of `len` bytes at `src` to `out[*pos..room)`: false when not all did (the text ends there).
+/**
+ * @brief Appends what fits of `len` bytes at `src` to `out[*pos..room)`, cut only between UTF-8 characters.
+ * @param[out] out Output buffer.
+ * @param[in,out] pos Write position in `out`; advanced by the bytes written.
+ * @param room Size of `out`.
+ * @param src Bytes to append.
+ * @param len Their count.
+ * @return true when all of them fit; false when not all did (the text ends there).
+ */
 static bool append(uint8_t *out, uint32_t *pos, uint32_t room, const void *src, uint32_t len) {
   const uint32_t n = vm_screen_utf8_fit(src, len, room - *pos);
   memcpy(&out[*pos], src, n);
@@ -123,7 +139,15 @@ static bool append(uint8_t *out, uint32_t *pos, uint32_t room, const void *src, 
   return n == len;
 }
 
-// Formats seconds `s` as a time of day (HH:MM:SS, the day dropped) or a duration (H:MM:SS, the hours unbounded).
+/**
+ * @brief Formats `s` seconds as a time of day (HH:MM:SS, the day dropped) or a duration (H:MM:SS, the hours unbounded,
+ * a minus sign below 0).
+ * @param[out] buf Output buffer.
+ * @param cap Size of `buf`.
+ * @param s Seconds.
+ * @param format VM_SCREEN_SLOT_TIME or VM_SCREEN_SLOT_DURATION.
+ * @return The length the text takes, as snprintf returns it (without the NUL).
+ */
 static int format_time(char *buf, size_t cap, double s, uint8_t format) {
   if (format == VM_SCREEN_SLOT_TIME) {
     const int64_t day = ((int64_t)floor(s) % 86400 + 86400) % 86400;
@@ -134,7 +158,14 @@ static int format_time(char *buf, size_t cap, double s, uint8_t format) {
                   (int)(t % 60));
 }
 
-// Appends slot `slot`'s value: a text whole, a number by its format, `--` when there is none to show.
+/**
+ * @brief Appends slot `slot`'s value: a text whole, a number by its format, `--` when there is none to show.
+ * @param[out] out Output buffer.
+ * @param[in,out] pos Write position in `out`; advanced by the bytes written.
+ * @param room Size of `out`.
+ * @param slot The slot descriptor.
+ * @return true when all of the value fit (as append()).
+ */
 static bool append_slot(uint8_t *out, uint32_t *pos, uint32_t room, const vm_screen_slot_t *slot) {
   uint8_t type;
   uint8_t len;

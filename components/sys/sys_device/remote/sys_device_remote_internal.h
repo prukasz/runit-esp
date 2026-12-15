@@ -1,3 +1,9 @@
+/**
+ * @file sys_device_remote_internal.h
+ * @brief Private to the registry (sys_device): remote devices, a local ID for a device of another board. The slot
+ * keeps its type and, as the instance, where it is (sys_device_remote_t); its calls go to the hook sys_device_remote sets.
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -8,11 +14,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Private to the registry (sys_device): remote devices, a local ID for a device of another board. The slot
- * keeps its type and, as the instance, where it is (sys_device_remote_t); its calls go to the hook sys_device_remote sets.
- */
 
 /**
  * @brief CREATE_REMOTE of slot `id`: [type u16][sys_device_remote_t]. No create(): the device is built on its board,

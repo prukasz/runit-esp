@@ -1,12 +1,18 @@
+/**
+ * @file vm_override.h
+ * @brief Runtime variable override queue: accepts scalar/array updates from Core 0 and applies them at scan start.
+ */
+
 #pragma once
 #include <sdkconfig.h>
 #include "errors.h"
 
+/** @brief Variable-length override record queued in the ringbuffer. */
 typedef struct __attribute__((packed)) {
-  uint16_t id;
-  uint16_t start_idx;
-  uint16_t len;
-  uint8_t data[];
+  uint16_t id;        /**< Target VM object ID */
+  uint16_t start_idx; /**< Starting element index */
+  uint16_t len;       /**< Payload byte length */
+  uint8_t data[];     /**< Override bytes */
 } vm_override_record_t;
 
 /**
@@ -16,6 +22,11 @@ typedef struct __attribute__((packed)) {
  * resolve child IDs through the loader/link API rather than copy wire bytes
  * into native pointer slots.
  * Supports arbitrary variable-length scalar/array data up to buffer capacity.
+ * @param[in] id        Target object ID.
+ * @param[in] start_idx Starting element index.
+ * @param[in] data      Override payload bytes.
+ * @param[in] len       Payload length in bytes.
+ * @return NULL when queued, or validation/allocation error.
  */
 MUST_USE err_h vm_override_post(uint16_t id, uint16_t start_idx, const uint8_t* data, uint16_t len);
 

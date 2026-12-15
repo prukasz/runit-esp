@@ -1,3 +1,8 @@
+/**
+ * @file vm_obj_access_internal.c
+ * @brief Object access, resolution, conversion and deep tree copy/clone engine (vm_obj_access_internal.h).
+ */
+
 #include "vm_obj_access.h"
 #include <limits.h>
 #include <math.h>
@@ -141,6 +146,13 @@ err_h vm_internal_scalar_payload_check(vm_obj_payload_t p, vm_obj_h owner, uint1
   return NULL;
 }
 
+/**
+ * @brief Converts a scalar payload into a non-negative 32-bit array index (rejecting negative/non-finite numbers).
+ * @param[out] out Resolved index value.
+ * @param[in]  p   Resolved index payload.
+ * @param[in]  acc Referencing accessor for error context.
+ * @return NULL when valid, or scalar/out-of-bounds error.
+ */
 static MUST_USE err_h payload_as_index(uint32_t* out, vm_obj_payload_t p, const vm_accessor_t* acc) {
   ERR_TRY(vm_internal_scalar_payload_check(p, p.owner, acc->id));
   /* Negative indices are invalid, not scalar values to clamp to element zero. */
@@ -247,9 +259,14 @@ err_h slot_store(vm_obj_h owner, vm_obj_h* cell, vm_obj_h child) {
 // 5. Tree Copy, Clone & Comparison Engine
 // ===========================================================================
 
-/* One payload of plain values. `s.ptr == d.ptr` is a copy onto itself, which
-   is a no-op rather than an error -- and skipping it also keeps memcpy() off
-   a source and destination that are the same bytes. */
+/**
+ * @brief Copies plain scalar/byte payload values when `commit` is true (skipping identical self-copies).
+ * @param[in]     s       Source payload.
+ * @param[in]     d       Destination payload.
+ * @param[in,out] d_owner Destination owning object.
+ * @param[in]     commit  false to validate types/sizes only; true to copy bytes and touch `d_owner`.
+ * @return NULL on success, or ERR_VM_OBJ_COPY_MISMATCH.
+ */
 static MUST_USE err_h copy_values(vm_obj_payload_t s, vm_obj_payload_t d, vm_obj_h d_owner, bool commit) {
   uint8_t w = vm_type_width((vm_obj_t_e)s.type);
   if (unlikely(s.type != d.type || s.count != d.count || w == 0)) {
@@ -264,20 +281,16 @@ static MUST_USE err_h copy_values(vm_obj_payload_t s, vm_obj_payload_t d, vm_obj
   return NULL;
 }
 
-/*
-A pointer array is copied by walking it, never by copying its bytes. Those
-bytes are addresses into this program's arena, so duplicating them would leave
-both trees sharing one set of children -- and an edit made through the copy
-would then show up in the original, at some unrelated point in the program,
-which is the kind of bug nobody traces back to a Copy block. Nothing below
-ever writes a pointer, so that cannot happen: the two trees keep their own
-children and only values move between them.
-
-The destination supplies the shape. Its children must already exist and match
-the source's, which is what lets a deep copy allocate nothing -- it is a walk
-over two structures that are already there, not a clone. A destination shaped
-differently from its source is a wiring error and says so.
-*/
+/**
+ * @brief Recursively validates or copies values across matching pointer-array trees without modifying pointer slots.
+ * @param[in]     s       Source payload.
+ * @param[in]     d       Destination payload.
+ * @param[in,out] d_owner Destination owning object.
+ * @param[in]     depth   Current tree recursion depth.
+ * @param[in]     commit  false to preflight permissions/shapes; true to write values.
+ * @param[in]     user    true to enforce `usr_protected`.
+ * @return NULL on success, or permission/shape/mismatch error.
+ */
 static MUST_USE err_h copy_tree(vm_obj_payload_t s, vm_obj_payload_t d, vm_obj_h d_owner, uint8_t depth, bool commit, bool user) {
   ERR_TRY(vm_internal_obj_writable(d_owner, user));
   if (likely(s.type != VM_OBJ_PTR && d.type != VM_OBJ_PTR)) return copy_values(s, d, d_owner, commit);
@@ -327,7 +340,14 @@ bool vm_internal_shape_matches(vm_obj_h a, vm_obj_h b, uint8_t depth, bool schem
   return true;
 }
 
-// The whole destination is checked before a byte is written: a refused copy leaves it as it was.
+/**
+ * @brief Two-pass checked copy: preflights the entire destination tree before writing a single byte.
+ * @param[in]     s       Source payload.
+ * @param[in]     d       Destination payload.
+ * @param[in,out] d_owner Destination owning object.
+ * @param[in]     user    true to enforce `usr_protected`.
+ * @return NULL on success, leaving destination untouched on failure.
+ */
 static MUST_USE err_h copy_checked(vm_obj_payload_t s, vm_obj_payload_t d, vm_obj_h d_owner, bool user) {
   ERR_TRY(copy_tree(s, d, d_owner, 0, false, user));
   return copy_tree(s, d, d_owner, 0, true, user);

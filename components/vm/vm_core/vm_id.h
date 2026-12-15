@@ -1,3 +1,7 @@
+/**
+ * @file vm_id.h
+ * @brief The VM's module number (module_id.h): MODULE_ID_VM, the module of the VM's errors and events.
+ */
 #pragma once
 
 #include "module_id.h"

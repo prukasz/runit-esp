@@ -1,3 +1,7 @@
+/**
+ * @file sys_mqtt_router.c
+ * @brief The MQTT router handlers: each op reads or changes sys_mqtt_link, and the table registers them.
+ */
 #include "sys_mqtt_router.h"
 
 #include <string.h>
@@ -53,6 +57,7 @@ ROUTER_WRITE(MQTT, OP_DISCONNECT)
   return sys_mqtt_link_disconnect();
 }
 
+/** @brief The ops of this module and their access sides (R: read, W: write), as the table declares them. */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY_R(MQTT, OP_STATUS),
     ROUTER_ENTRY(MQTT, OP_CONFIG),

@@ -1,7 +1,3 @@
-#pragma once
-
-#include "kconfig/errors.h"
-
 /**
  * @file err_macros.h
  * @brief Every macro of the errors component: the tags (ERR_TAG, ERR_TAGS_DECLARE, every map's), the node size, the
@@ -11,14 +7,18 @@
  * and functions of errors.h when they expand, so the order is free.
  */
 
+#pragma once
+
+#include "kconfig/errors.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
 /* ----------------------------------------------------------------------------
  * Tags
  *
- * Each module lists its tags once, in its own header, as an X-macro map under its number (MODULE_ID_DECLARE,
- * module_id.h, in the module's <module>_id.h, which this header includes):
+ * Each module lists its tags once, in its own header, as an X-macro map under its number (MODULE_ID_DECLARE from
+ * module_id.h, in the module's <module>_id.h):
  *
  *   MODULE_ID_DECLARE(MODULE_ID_I2C, 0x02)
  *   #define ERR_I2C_MAP(X, M)                                                  \
@@ -48,7 +48,9 @@
 #define ERR_TAG(module, code) (((uint32_t)(module) << 16) | (uint16_t)(code))
 
 // Parameter names end with _ so they never replace the .tag / .sev designators.
+/** @brief X-macro: one map row as an enum member, `tag_ = ERR_TAG(mod_, code_)` (ERR_TAGS_DECLARE). */
 #define ERR__X_ENUM(mod_, tag_, code_, sev_, ...) tag_ = ERR_TAG(mod_, code_),
+/** @brief X-macro: one map row as its payload type, `err_data_<tag_>_t` (ERR_TAGS_DECLARE). */
 #define ERR__X_TYPE(mod_, tag_, code_, sev_, ...) typedef struct __attribute__((packed)) __VA_ARGS__ err_data_##tag_##_t;
 
 /**
@@ -93,18 +95,18 @@
 
 /** @brief One tag of a module's table (ERR_MODULE_DEFINE); looked up by err_tag_info (err_internal.h). */
 typedef struct {
-  uint32_t tag;
-  const char* name;  // tag name as written in the map, e.g. "ERR_I2C_NACK"
-  uint8_t size;      // sizeof(err_data_<TAG>_t)
-  uint8_t sev;       // err_sev_e
+  uint32_t tag;      /**< The tag: ERR_TAG(module, code) */
+  const char* name;  /**< Tag name as written in the map, e.g. "ERR_I2C_NACK" */
+  uint8_t size;      /**< sizeof(err_data_<TAG>_t) */
+  uint8_t sev;       /**< err_sev_e */
 } err_tag_info_t;
 
 /** @brief A module's tag table (ERR_MODULE_DEFINE). */
 typedef struct {
-  uint16_t id;
-  const char* name;
-  const err_tag_info_t* tags;
-  uint16_t count;
+  uint16_t id;                 /**< The module's number (MODULE_ID_*) */
+  const char* name;            /**< The module's name in the log: MODULE_ID_ without its prefix */
+  const err_tag_info_t* tags;  /**< Its tags, in map order */
+  uint16_t count;              /**< How many entries `tags` has */
 } err_module_t;
 
 /**
@@ -116,10 +118,13 @@ typedef struct {
 void err__register_module(const err_module_t* module);
 
 // Parameter names end with _ so they never replace the .tag / .sev designators.
+/** @brief X-macro: compile-time checks of one map row (code range, payload size), used by ERR_MODULE_DEFINE. */
 #define ERR__X_CHECK(mod_, tag_, code_, sev_, ...)                                                       \
   _Static_assert((code_) >= 1 && (code_) <= 0xFFFF, #tag_ ": the code is not 1..0xFFFF");                \
   _Static_assert(sizeof(err_data_##tag_##_t) <= ERR_DATA_MAX, #tag_ " data does not fit an error node");
+/** @brief X-macro: one map row as a case label, for the duplicate-code check of ERR_MODULE_DEFINE. */
 #define ERR__X_CASE(mod_, tag_, code_, sev_, ...) case tag_:
+/** @brief X-macro: one map row as an initializer of the module's err_tag_info_t table. */
 #define ERR__X_INFO(mod_, tag_, code_, sev_, ...) \
   {.tag = tag_, .name = #tag_, .size = sizeof(err_data_##tag_##_t), .sev = sev_},
 
@@ -169,9 +174,9 @@ void err__register_module(const err_module_t* module);
  * component.
  */
 typedef struct err_info {
-  const char* file;  // __FILE_NAME__
-  const char* func;  // __func__
-  uint32_t line;     // __LINE__
+  const char* file;  /**< __FILE_NAME__ */
+  const char* func;  /**< __func__ */
+  uint32_t line;     /**< __LINE__ */
 } err_info_t;
 #endif
 
@@ -195,10 +200,20 @@ __attribute__((warn_unused_result)) struct err* err__new(uint32_t tag, const voi
 
 // Storage class in a compound literal is C2y: gcc accepts it in gnu23, clang (clangd) does not.
 #ifdef __clang__
+/** @brief The storage class of the call-site info in ERR__NEW: none under clang, static elsewhere. */
 #define ERR__INFO_STORAGE
 #else
+/** @brief The storage class of the call-site info in ERR__NEW: none under clang, static elsewhere. */
 #define ERR__INFO_STORAGE static
 #endif
+/**
+ * @brief Creates a node at this call site: err__new with the site's info (__FILE_NAME__, __func__, __LINE__) when
+ * CONFIG_ERRORS_INFO is on.
+ * @param tag   ERR_TAG(module, code).
+ * @param data  Payload, copied into the node.
+ * @param len   Payload length in bytes.
+ * @param cause Deeper error, ownership passes to the node; NULL for none.
+ */
 #if CONFIG_ERRORS_INFO
 #define ERR__NEW(tag, data, len, cause) \
   err__new(&(ERR__INFO_STORAGE const err_info_t){__FILE_NAME__, __func__, __LINE__}, tag, data, len, cause)
@@ -258,9 +273,11 @@ __attribute__((warn_unused_result)) struct err* err__new(uint32_t tag, const voi
   } while (0)
 
 
+/** @brief Whether lo <= v <= hi for an integer v (the integer branch of err_in_range). */
 static inline bool err__in_range_i(int64_t v, int64_t lo, int64_t hi) {
   return v >= lo && v <= hi;
 }
+/** @brief Whether lo <= v <= hi for a float or double v (the floating branch of err_in_range); NaN is never in range. */
 static inline bool err__in_range_f(double v, double lo, double hi) {
   return v >= lo && v <= hi;  // NaN: false
 }
@@ -271,7 +288,9 @@ static inline bool err__in_range_f(double v, double lo, double hi) {
 #define err_in_range(v, lo, hi) \
   _Generic((v), float: err__in_range_f, double: err__in_range_f, default: err__in_range_i)(v, lo, hi)
 
+/** @brief ERR_RANGE {value, min, max} for an integer v, the node ERR_CHECK_RANGE returns. */
 #define ERR__RANGE_I(v, lo, hi) ERR_NEW(ERR_RANGE, .value = (int32_t)(v), .min = (int32_t)(lo), .max = (int32_t)(hi))
+/** @brief ERR_RANGE_F {value, min, max} for a float or double v, the node ERR_CHECK_RANGE returns. */
 #define ERR__RANGE_F(v, lo, hi) ERR_NEW(ERR_RANGE_F, .value = (float)(v), .min = (float)(lo), .max = (float)(hi))
 /**
  * @brief Returns ERR_RANGE {value, min, max} from the current function unless lo <= v <= hi; ERR_RANGE_F for a float

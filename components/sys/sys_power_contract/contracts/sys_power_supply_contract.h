@@ -1,3 +1,17 @@
+/**
+ * @file sys_power_supply_contract.h
+ * @brief The power mux contract, SUPPLY: 0x08xx, where 0x08 is the contract and xx its op. Two switched sources into
+ * one load (the LM73100 ideal diodes that feed an H-bridge).
+ *
+ * At most one source is on; a change switches the old one off first and the new one on after the device's switch
+ * delay, so the two are never on together.
+ *
+ * - SOURCE: which source feeds the load (sys_power_supply_source_e), set and read
+ *
+ * No events.
+ *
+ * @usage ERR_TRY(SYS_DEVICE_SET(mux, CONTRACT_SUPPLY, OP_SOURCE, .source = SYS_POWER_SUPPLY_B));
+ */
 #pragma once
 
 #include "sys_power_supply_id.h"
@@ -7,15 +21,7 @@
 extern "C" {
 #endif
 
-/*
- * The power mux contract, SUPPLY: 0x08xx, where 0x08 is the contract and xx its op. Two switched sources into one load
- * (the LM73100 ideal diodes that feed an H-bridge). At most one source is on; a change switches the old one off first
- * and the new one on after the device's switch delay, so the two are never on together.
- * SOURCE - which source feeds the load (sys_power_supply_source_e), set and read
- * No events.
- * @usage ERR_TRY(SYS_DEVICE_SET(mux, CONTRACT_SUPPLY, OP_SOURCE, .source = SYS_POWER_SUPPLY_B));
- */
-
+/** @brief Which source feeds the power mux's load (sys_power_supply_source_e). */
 //#ref-enum @alias Supply Source
 typedef enum {
   SYS_POWER_SUPPLY_OFF = 0,  //@alias Off @description Output unpowered

@@ -1,3 +1,8 @@
+/**
+ * @file sys_system.h
+ * @brief System commands, safe state and dead-man handling (sys_system.md).
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -12,10 +17,11 @@ extern "C" {
 
 /**
  * @brief The board's system commands (MODULE_ID_SYS) and the two things they control: the safe state and the
- * dead-man (SYS_SYSTEM.MD). The safe state is the event SAFE (sys_system_events.h: the VM stops), then every device
+ * dead-man (sys_system.md). The safe state is the event SAFE (sys_system_events.h: the VM stops), then every device
  * suspended (sys_device_sweep); leaving it every device resumed.
  */
 
+/** @brief Reason why the board entered the safe state. */
 //#ref-enum @alias Safe State Reason
 typedef enum {
   SYS_SAFE_STOP = 1,     //@alias Stop @description sys STOP command
@@ -53,6 +59,7 @@ void sys_system_safe_state_get(uint8_t* reason, uint32_t* for_ms);
 /**
  * @brief Sends this board's clock on every open board session except `except` (CMD_SRC_NONE: every board), so an
  * event's t_ms compares across boards without echoing back to the sender. Nothing while no client has set the time.
+ * @param[in] except Peer source ID to skip, or CMD_SRC_NONE for all open board sessions.
  */
 void sys_system_broadcast_time_except(uint8_t except);
 

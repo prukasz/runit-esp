@@ -1,8 +1,18 @@
+/**
+ * @file sys_actions_errors.h
+ * @brief Error definitions of the actions and records module (MODULE_ID_ACTIONS).
+ */
+
 #pragma once
 
 #include "errors.h"
 #include "sys_actions_id.h"
 
+/**
+ * @brief Error map of sys_actions: one X-Macro row per error (tag, ID, severity, payload).
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_ACTIONS_MAP(X, M)                                                                                                        \
   X(M, ERR_ACTION_NOT_FOUND,  1,  ERR_SEV_MEDIUM, { uint32_t id; })                                                                      \
   X(M, ERR_ACTION_NO_DRAFT,   2,  ERR_SEV_MEDIUM, {}) /* no record is being written */                                                   \

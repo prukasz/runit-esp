@@ -1,5 +1,9 @@
-/* The ADC of the ESP's pins in ADC mode: one continuous conversion and the task that filters it and raises the
- * armed thresholds (esp_gpio.h, "ADC"). Portable across ESP32 (TYPE1, 8 ADC1 channels) and ESP32-S3 (TYPE2, 10 ADC1 channels). */
+/**
+ * @file esp_gpio_adc.c
+ * @brief The ADC of the ESP's pins in ADC mode: one continuous conversion, and the task that filters it and raises
+ * the armed thresholds (esp_gpio.h, "ADC"). Portable across ESP32 (TYPE1, 8 ADC1 channels) and ESP32-S3 (TYPE2,
+ * 10 ADC1 channels).
+ */
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_continuous.h"
 #include "esp_gpio.h"
@@ -14,21 +18,25 @@
 #define ADC_IIR_ALPHA        0.1f
 #define ADC_CHANNELS         SOC_ADC_CHANNEL_NUM(0)  // ADC1: 8 on ESP32, 10 on ESP32-S3
 
-/* Guards the conversion: a rebuild (a device op) and a read (the task) never overlap. Never taken with the lock of the
- * pins held, nor the other way round. */
+/** @brief Guards the conversion: a rebuild (a device op) and a read (the task) never overlap. Never taken with the lock of
+ * the pins held, nor the other way round. */
 U_MUTEX_DEFINE(adc_mutex);
 U_TASK_DEFINE(adc_processing_task, CONFIG_ESP_GPIO_ADC_TASK_STACK);
 
-static adc_continuous_handle_t s_handle;  // NULL while no pin is in ADC mode
+/** @brief The continuous conversion handle; NULL while no pin is in ADC mode. Under adc_mutex. */
+static adc_continuous_handle_t s_handle;
 
-// An event of a threshold, kept until the lock of the pins is let go.
+/** @brief An event due from a threshold, kept until the lock of the pins is let go. */
 typedef struct {
   uint32_t event;  // IO_EV_*
   uint8_t pin;
   int32_t mV;
 } due_t;
 
-// The ADC1 channels of the pins in ADC mode.
+/**
+ * @brief The ADC1 channels used by the pins in ADC mode, one bit per channel. Takes the lock of the pins itself.
+ * @return The channel mask.
+ */
 static uint16_t active_channels(void) {
   uint16_t mask = 0;
   esp_gpio_lock();
@@ -42,7 +50,12 @@ static uint16_t active_channels(void) {
   return mask;
 }
 
-// The conversion torn down, then started again over `mask` (adc_mutex held). A failure leaves it stopped.
+/**
+ * @brief Tears the conversion down, then starts it again over the channels in `mask`. A failure leaves it stopped.
+ * Needs adc_mutex held.
+ * @param mask The ADC1 channels to convert (bit per channel); 0 leaves it stopped.
+ * @return NULL, or the ESP error of the teardown or the start.
+ */
 static err_h rebuild(uint16_t mask) {
   if (s_handle != NULL) {
     err_h err = ERR_ESP(adc_continuous_stop(s_handle));
@@ -86,7 +99,12 @@ err_h esp_gpio_adc_update_channels(void) {
   return rebuild(mask);
 }
 
-// The new samples of one pin filtered and turned into mV (the lock of the pins held).
+/**
+ * @brief Filters the new samples of one pin and turns the result into mV. Needs the lock of the pins held.
+ * @param[in,out] adc The pin's ADC state.
+ * @param sum The sum of the new samples of its channel in this frame.
+ * @param count The number of those samples (not 0).
+ */
 static void filter(esp_gpio_adc_t* adc, uint32_t sum, uint16_t count) {
   const float average = (float)sum / count;
   if (!adc->primed) {
@@ -103,9 +121,14 @@ static void filter(esp_gpio_adc_t* adc, uint32_t sum, uint16_t count) {
   }
 }
 
-/* The thresholds of an armed ADC pin on its latest reading (the lock of the pins held). An event fires once the
- * condition has held for event_counter_threshold readings in a row (0 counts as 1), then nothing until the reading is
- * back past the hysteresis. True and *due filled when an event is due: it is published after the lock is let go. */
+/**
+ * @brief Checks the thresholds of an armed ADC pin against its latest reading. An event fires once the condition has
+ * held for event_counter_threshold readings in a row (0 counts as 1), then nothing until the reading is back past the
+ * hysteresis. Needs the lock of the pins held.
+ * @param p The ADC pin.
+ * @param[out] due The event, when one is due; it is published after the lock is let go.
+ * @return true when an event is due.
+ */
 static bool check_thresholds(esp_gpio_pin_t* p, due_t* due) {
   esp_gpio_adc_t* adc = &p->hw.adc;
   const sys_io_intr_cfg_t* intr = &p->intr;
@@ -161,8 +184,14 @@ static bool check_thresholds(esp_gpio_pin_t* p, due_t* due) {
   return true;
 }
 
-/* Deferred: a listener run in this task that needs the lock of a device would wait for an op that may be waiting for
- * adc_mutex. The window events carry the reading; RISING and FALLING are the edge itself. */
+/**
+ * @brief Publishes a due event deferred, to the event task: a listener run in this task that needs the lock of a device
+ * would wait for an op that may be waiting for adc_mutex. The window events carry the reading; RISING and FALLING are
+ * the edge itself.
+ * @param source The device id, the source of the event.
+ * @param d The due event.
+ * @return The publish result.
+ */
 static err_h publish(uint8_t source, const due_t* d) {
   switch (d->event) {
     case IO_EV_ADC_OUTSIDE:
@@ -176,7 +205,13 @@ static err_h publish(uint8_t source, const due_t* d) {
   }
 }
 
-// One frame: summed per channel, then every ADC pin filtered and its thresholds checked.
+/**
+ * @brief Processes one frame of the conversion: summed per channel, then every ADC pin filtered and its thresholds
+ * checked. The frame is skipped when the lock of the pins is not taken within 5 ms. The due events are published after
+ * the lock is let go.
+ * @param frame The frame's bytes.
+ * @param len The number of bytes in `frame`.
+ */
 static void process(const uint8_t* frame, uint32_t len) {
   uint32_t sums[ADC_CHANNELS] = {0};
   uint16_t counts[ADC_CHANNELS] = {0};
@@ -217,6 +252,10 @@ static void process(const uint8_t* frame, uint32_t len) {
   }
 }
 
+/**
+ * @brief The ADC task: reads a frame of the conversion (waiting up to 10 ms), processes it, and sleeps 10 ms.
+ * @param arg Unused.
+ */
 static void adc_task(void* arg) {
   (void)arg;
   uint8_t frame[ADC_FRAME_SIZE_BYTES];

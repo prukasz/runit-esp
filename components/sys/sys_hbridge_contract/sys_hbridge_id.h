@@ -1,3 +1,7 @@
+/**
+ * @file sys_hbridge_id.h
+ * @brief The H-bridge contract's module ID (MODULE_ID_HBRIDGE), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

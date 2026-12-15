@@ -1,3 +1,8 @@
+/**
+ * @file sys_session_router.h
+ * @brief Remote interface of sys_session: the ops under the root key MODULE_ID_SESSION (packed, little-endian).
+ *        The router registers itself (ROUTER_MODULE_REGISTER).
+ */
 #pragma once
 
 #include <stdint.h>
@@ -8,7 +13,7 @@
 extern "C" {
 #endif
 
-/* Ops under the root key MODULE_ID_SESSION = 0x2C (SYS_SESSION.MD "Remote"), packed, little-endian;
+/* Ops under the root key MODULE_ID_SESSION = 0x2C (sys_session.md, "Remote"), packed, little-endian;
  * contract_session.json names them. Never renumber. The router registers itself (ROUTER_MODULE_REGISTER). */
 
 /** @brief ID value: this board's id and its name */
@@ -46,9 +51,10 @@ typedef struct __attribute__((packed)) {
 } sys_session_info_t;
 
 /**
- * @brief The table, once: X(P, OP_NAME, op code, key_t, value_t, flags) (cmd_table.h). Sides: ID RW (the write is
- * the board's a tick later: its id with its name), PEERS R (the value is one row: the answer is u8 count, then a row per session), ATTACH W
- * (the head, then the modules), DETACH W. They are frames of the board's record, replayed at every start.
+ * @brief The table, once: X(P, OP_NAME, op code, key_t, value_t, flags) (cmd_table.h). Sides: ID RW (the write
+ * is the board's a tick later: its id with its name); PEERS R (the answer is a u8 count, then a row per session);
+ * ATTACH W (the head, then the modules); DETACH W; FORWARD W (a board's request, answered raw). They are frames
+ * of the board's record, replayed at every start.
  */
 #define SESSION_OPERATIONS(X, P)                                              \
   X(P, OP_ID,      0x01, cmd_none_t, sys_session_id_args_t,      0)           \

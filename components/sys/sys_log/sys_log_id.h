@@ -1,3 +1,7 @@
+/**
+ * @file sys_log_id.h
+ * @brief The logging module's ID (MODULE_ID_LOG), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

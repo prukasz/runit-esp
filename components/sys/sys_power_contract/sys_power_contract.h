@@ -1,16 +1,5 @@
-#pragma once
-
-#include <stdint.h>
-
-#include "sys_device.h"
-#include "sys_event.h"
-#include "sys_power_errors.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
+ * @file sys_power_contract.h
  * @brief The power contracts: not a module with state, but ops that mean the same on every device that has them, like
  * the IO contract. Four contracts, each in its header (contracts/):
  *   - PMON   (0x04xx, sys_power_monitor_contract.h): voltage, current and power of a channel, hardware current alerts
@@ -22,6 +11,17 @@ extern "C" {
  * A caller uses the ops with SYS_DEVICE_SET / SYS_DEVICE_GET (sys_device.h); a driver answers with CMD_REPLY. Only a
  * call with logic of its own has a function here. This header holds what they share: the errors and the mW helper.
  */
+#pragma once
+
+#include <stdint.h>
+
+#include "sys_device.h"
+#include "sys_event.h"
+#include "sys_power_errors.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /**
  * @brief Power event kind: shared event code across power contracts (VREG, PMON, PWRM) and index into the power

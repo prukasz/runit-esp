@@ -1,15 +1,16 @@
+/**
+ * @file esp_gpio.h
+ * @brief The ESP SoC's pins as one device, private to this component: shared by the driver (device_esp_gpio.c), its PWM
+ * (esp_gpio_pwm.c) and its ADC task (esp_gpio_adc.c). The pins' state is a static table, not the driver's struct: the
+ * pin ISR and the ADC task read it too.
+ */
+
 #pragma once
 
 #include "driver/gpio.h"
 #include "esp_adc/adc_cali.h"
 #include "freertos/FreeRTOS.h"
 #include "sys_io_contract.h"
-
-/*
- * Private to this component, nothing else includes it (no INCLUDE_DIRS): the pins of the ESP SoC as one device,
- * shared by the driver (device_esp_gpio.c), its PWM (esp_gpio_pwm.c) and its ADC task (esp_gpio_adc.c).
- * The pins' state is a static table, not the driver's struct: the pin ISR and the ADC task read it too.
- */
 
 /* ----------------------------------------------------------------------------
  * A pin
@@ -37,29 +38,39 @@ typedef struct {
 
 /** @brief One configured pin. */
 typedef struct {
-  uint8_t io_num;
-  sys_io_mode_e pin_mode;
+  uint8_t io_num;          /**< The GPIO number (the pin's index) */
+  sys_io_mode_e pin_mode;  /**< The mode it was configured in (MODE) */
   union {
-    esp_gpio_adc_t adc;
-    esp_gpio_pwm_t pwm;
+    esp_gpio_adc_t adc;    /**< State of an ADC pin */
+    esp_gpio_pwm_t pwm;    /**< State of a PWM pin */
   } hw;
   bool suspended;          /**< Made safe by SUSPEND: PWM at 0, push-pull low, open-drain released */
   bool saved_level;        /**< The output level to bring back after a suspend */
   sys_io_intr_cfg_t intr;  /**< INTR: edges (the ISR) on a digital pin, thresholds (the ADC task) on an ADC pin */
-  uint64_t last_isr_us;    /**< The last edge published, for the debounce */
+  uint64_t last_isr_us;    /**< Time of the last edge let through, for the debounce */
 } esp_gpio_pin_t;
 
 /**
- * @brief The pin's state if it is configured, else NULL. The lock of the pins held.
+ * @brief The pin's state if it is configured, else NULL. Needs the lock of the pins held (esp_gpio_lock).
  * @param[in] pin GPIO number
  * @return The pin's state, or NULL
  */
 esp_gpio_pin_t* esp_gpio_pin(uint8_t pin);
 
-/** @brief The lock of the pins, against the ADC task and the ISR's readers (the device's ops are serialized by the
- * registry). Never held while waiting for the ADC's own lock. */
+/**
+ * @brief Takes the lock of the pins, against the ADC task and the ISR's readers. Waits until it is taken. The device's
+ * ops are serialized by the registry already. Never held while waiting for the ADC's own lock.
+ */
 void esp_gpio_lock(void);
+
+/**
+ * @brief Takes the lock of the pins, waiting up to `ticks`.
+ * @param[in] ticks How long to wait (FreeRTOS ticks)
+ * @return true when the lock was taken
+ */
 bool esp_gpio_try_lock(TickType_t ticks);
+
+/** @brief Releases the lock of the pins (taken by esp_gpio_lock or esp_gpio_try_lock). */
 void esp_gpio_unlock(void);
 
 /**
@@ -84,13 +95,21 @@ uint8_t esp_gpio_device_id(void);
  * expects the lock of the pins held.
  * ------------------------------------------------------------------------- */
 
-#define ESP_GPIO_PWM_SRC_CLK_HZ 80000000u  // the source clock of every timer (LEDC_USE_APB_CLK)
+/** @brief The source clock of every LEDC timer (LEDC_USE_APB_CLK), in Hz. */
+#define ESP_GPIO_PWM_SRC_CLK_HZ 80000000u
 
-/* Frequency limits. Low: at 14-bit resolution the divider (at most 1023.99) reaches ~4.8 Hz. High: the resolution is
- * log2(80 MHz / frequency), kept at 4 bits (16 duty steps) or more. */
+/**
+ * @brief The lowest PWM frequency, in Hz. At 14-bit resolution the divider (at most 1023.99) reaches ~4.8 Hz.
+ */
 #define ESP_GPIO_PWM_FREQ_MIN_HZ 5u
+
+/**
+ * @brief The highest PWM frequency, in Hz. The resolution is log2(80 MHz / frequency), kept at 4 bits (16 duty steps)
+ * or more.
+ */
 #define ESP_GPIO_PWM_FREQ_MAX_HZ (ESP_GPIO_PWM_SRC_CLK_HZ >> 4)
 
+/** @brief The timer value of a pin that is not bound to a timer. */
 #define ESP_GPIO_PWM_TIMER_NONE 0xFFu
 
 /**

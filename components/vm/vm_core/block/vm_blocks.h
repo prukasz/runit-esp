@@ -1,13 +1,15 @@
+/**
+ * @file vm_blocks.h
+ * @brief The palette: every block type this firmware can run, as a table of pointers indexed by block type (its number,
+ * vm_block.h).
+ *
+ * A block type defines itself with VM_BLOCK_TYPE_DEFINE in its own file, an entry of the linker set `vm_block_types`
+ * (linker_set.h), the way a device driver does (SYS_DEVICE_TYPE_DEFINE): nothing central lists the blocks or their
+ * numbers, and nothing runs before app_main. The VM's constructor fills the table from the set, so a pass finds a body
+ * by its index. The component that holds the block files is linked WHOLE_ARCHIVE, because nothing references a block
+ * and the linker would leave its entry out.
+ */
 #pragma once
-
-/*
-The palette: every block type this firmware can run, as a table of pointers indexed by block type (its number,
-vm_block.h). A block type defines itself with VM_BLOCK_TYPE_DEFINE in its own file, an entry of the linker set
-`vm_block_types` (linker_set.h), the way a device driver does (SYS_DEVICE_TYPE_DEFINE): nothing central lists the blocks
-or their numbers, and nothing runs before app_main. The VM's constructor fills the table from the set, so a pass finds a body by its
-index. The component that holds the block files is linked WHOLE_ARCHIVE, because nothing references a block and the
-linker would leave its entry out.
-*/
 
 #include "linker_set.h"
 #include "vm_block_helpers.h"
@@ -16,7 +18,7 @@ linker would leave its entry out.
 /* Registry & lookups                                                        */
 /* ========================================================================= */
 
-/* One pointer per block type, indexed by block_type; NULL = not in the palette. Filled by vm_block_types_init only. */
+/** @brief The palette: block type number to palette entry. NULL = not in the palette. Filled by vm_block_types_init only. */
 extern const vm_block_type_t* g_vm_block_types[VM_BLOCK_TYPES_MAX];
 
 /** @brief An entry of the linker set `vm_block_types`: VM_BLOCK_TYPE_DEFINE adds one. */
@@ -40,7 +42,11 @@ void vm_block_types_init(void);
   static const vm_block_type_t s_vm_block_type_##ID = {.id = ID, __VA_ARGS__};                     \
   LINKER_SET_ITEM(vm_block_types) const vm_block_type_p vm_block__type_##ID = &s_vm_block_type_##ID
 
-/** @brief Palette entry for @p block_type; NULL if no block type has that id. */
+/**
+ * @brief Returns the palette entry for a block type number.
+ * @param block_type Block type number (the block_type of a block).
+ * @return The entry, or NULL when @p block_type is out of the palette or no block type has that number.
+ */
 static inline const vm_block_type_t* vm_block_type_of(uint8_t block_type) {
   return block_type < VM_BLOCK_TYPES_MAX ? g_vm_block_types[block_type] : NULL;
 }

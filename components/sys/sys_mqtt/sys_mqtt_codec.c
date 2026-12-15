@@ -1,7 +1,13 @@
+/**
+ * @file sys_mqtt_codec.c
+ * @brief The MQTT 3.1.1 frame encoder and decoder (sys_mqtt_codec.h): builds frames into the caller's buffer and parses
+ * received frames without copying their payload.
+ */
 #include "sys_mqtt_codec.h"
 
 #include <string.h>
 
+/** @brief Wire constants of the MQTT 3.1.1 framing: the Remaining Length, the CONNECT flags and the PUBLISH retain bit. */
 #define MQTT_REMAINING_LEN_MAX 268435455U
 #define MQTT_REMAINING_LEN_MAX_BYTES 4U
 #define MQTT_REMAINING_LEN_DATA_MASK 0x7FU
@@ -15,22 +21,47 @@
 
 ERR_MODULE_DEFINE(MODULE_ID_MQTT, ERR_SYS_MQTT_MAP)
 
+/**
+ * @brief Writes a 16-bit value in big-endian order.
+ * @param[out] dst Receives 2 bytes.
+ * @param      val The value.
+ */
 static void write_u16_be(uint8_t *dst, uint16_t val)
 {
     dst[0] = (uint8_t)(val >> 8U);
     dst[1] = (uint8_t)(val & 0xFFU);
 }
 
+/**
+ * @brief Reads a big-endian 16-bit value.
+ * @param src The 2 bytes to read.
+ * @return The value.
+ */
 static uint16_t read_u16_be(const uint8_t *src)
 {
     return (uint16_t)(((uint16_t)src[0] << 8U) | (uint16_t)src[1]);
 }
 
+/**
+ * @brief Whether any of the four pointers is NULL.
+ * @param a First pointer.
+ * @param b Second pointer.
+ * @param c Third pointer.
+ * @param d Fourth pointer.
+ * @return true when one of them is NULL.
+ */
 static bool any_null_4(const void *a, const void *b, const void *c, const void *d)
 {
     return a == NULL || b == NULL || c == NULL || d == NULL;
 }
 
+/**
+ * @brief Writes a length-prefixed UTF-8 string (MQTT 3.1.1 1.5.3): a 2-byte length, then the bytes without a NUL.
+ * @param[out] dst Receives the string; room for 2 + `len` bytes.
+ * @param      str The bytes to write.
+ * @param      len Number of bytes in `str`.
+ * @return The number of bytes written: 2 + `len`.
+ */
 static size_t write_mqtt_string(uint8_t *dst, const char *str, size_t len)
 {
     write_u16_be(dst, (uint16_t)len);
@@ -40,6 +71,15 @@ static size_t write_mqtt_string(uint8_t *dst, const char *str, size_t len)
     return 2U + len;
 }
 
+/**
+ * @brief Writes the fixed header of a frame: the first byte and the Remaining Length, into `buf`.
+ * @param buf         Output buffer.
+ * @param buf_sz      Size of `buf` in bytes.
+ * @param header      The first byte: packet type and flags.
+ * @param rem_len    The Remaining Length of the frame (the bytes after the fixed header).
+ * @param[out] out_hdr_len Receives the fixed header's length in bytes.
+ * @return NULL, ERR_MQTT_BUFFER_FULL when the whole frame does not fit in `buf_sz`, or the Remaining Length's error.
+ */
 static err_h write_fixed_header(uint8_t *buf, size_t buf_sz, uint8_t header, size_t rem_len,
                                 size_t *out_hdr_len)
 {
@@ -59,6 +99,12 @@ static err_h write_fixed_header(uint8_t *buf, size_t buf_sz, uint8_t header, siz
     return NULL;
 }
 
+/**
+ * @brief Whether `qos` is a known level and, above QoS 0, `msg_id` is not 0.
+ * @param qos    The QoS level.
+ * @param msg_id The packet identifier.
+ * @return true when valid.
+ */
 static bool is_valid_qos_and_msg_id(sys_mqtt_qos_t qos, uint16_t msg_id)
 {
     if ((unsigned int)qos > (unsigned int)SYS_MQTT_QOS_2) {
@@ -67,6 +113,14 @@ static bool is_valid_qos_and_msg_id(sys_mqtt_qos_t qos, uint16_t msg_id)
     return !(qos > SYS_MQTT_QOS_0 && msg_id == 0U);
 }
 
+/**
+ * @brief Checks a PUBLISH topic (non-empty, at most UINT16_MAX bytes) and its payload pointer.
+ * @param topic        The topic, NUL-terminated.
+ * @param payload      The payload, which may be NULL only when `payload_len` is 0.
+ * @param payload_len  Length of the payload in bytes.
+ * @param[out] out_topic_len Receives the topic's length; set only when the result is true.
+ * @return true when valid.
+ */
 static bool is_valid_publish_topic_and_payload(const char *topic, const uint8_t *payload,
                                                size_t payload_len, size_t *out_topic_len)
 {
@@ -132,7 +186,7 @@ err_h sys_mqtt_codec_decode_remaining_length(const uint8_t *buf, size_t len, siz
         uint8_t byte = buf[idx];
         idx++;
 
-        /* MQTT 3.1.1 §2.2.3: końcowe 0x00 po pierwszym bajcie oznacza niekanoniczne kodowanie. */
+        /* MQTT 3.1.1 §2.2.3: a final 0x00 byte after the first one means a non-canonical encoding. */
         if (idx > 1U && byte == 0U) {
             return ERR_NEW(ERR_MQTT_PROTOCOL, .packet_type = 0U);
         }
@@ -344,6 +398,15 @@ err_h sys_mqtt_codec_get_packet_type(const uint8_t *buf, size_t len,
     return NULL;
 }
 
+/**
+ * @brief Checks the fixed header of a received frame: its packet type and that its Remaining Length fills the frame.
+ * @param buf          The received frame.
+ * @param len          Length of `buf` in bytes.
+ * @param expected     The packet type the frame must have.
+ * @param[out] out_hdr_len Receives the fixed header's length in bytes.
+ * @param[out] out_rem_len Receives the Remaining Length.
+ * @return NULL, or ERR_MQTT_PROTOCOL for a wrong type, a bad length, or a malformed header.
+ */
 static err_h parse_fixed_header(const uint8_t *buf, size_t len, sys_mqtt_packet_type_t expected,
                                 size_t *out_hdr_len, size_t *out_rem_len)
 {
@@ -369,6 +432,14 @@ static err_h parse_fixed_header(const uint8_t *buf, size_t len, sys_mqtt_packet_
     return NULL;
 }
 
+/**
+ * @brief Reads the packet identifier of a PUBLISH (QoS above 0) at `*pos` and moves `*pos` past it. Zero is refused.
+ * @param buf       The received frame.
+ * @param len       Length of `buf` in bytes.
+ * @param[in,out] pos Offset of the identifier; advanced by 2.
+ * @param[out] out_id Receives the identifier.
+ * @return NULL, or ERR_MQTT_PROTOCOL when the frame is too short or the identifier is 0.
+ */
 static err_h parse_publish_msg_id(const uint8_t *buf, size_t len, size_t *pos, uint16_t *out_id)
 {
     if (len - *pos < 2U) {

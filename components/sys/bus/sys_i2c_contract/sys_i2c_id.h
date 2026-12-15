@@ -1,3 +1,8 @@
+/**
+ * @file sys_i2c_id.h
+ * @brief The number of the sys_i2c_contract module (module_id.h): MODULE_ID_I2C, the module of its errors and the I2C
+ * contract's ID.
+ */
 #pragma once
 
 #include "module_id.h"

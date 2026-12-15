@@ -1,9 +1,9 @@
 /**
  * @file sys_mqtt_link.c
- * @brief The board's MQTT link (DESIGN.md): the worker keeps TCP and the MQTT session up while Wi-Fi is connected, publishes what the
- * channels queue and hands what comes in to the channel whose topic it is. Only the lock is static: the worker's stack
- * is made by the first connect, the send queues when the link is first online, so a board that never starts MQTT holds
- * neither. The worker sleeps while the link is not wanted and offline.
+ * @brief The board's MQTT link: the worker keeps TCP and the MQTT session up while Wi-Fi is connected, publishes what
+ * the channels queue and hands what comes in to every channel whose subscribe filter matches it. The state is static;
+ * the worker's stack is made by the first connect and the send queues when the link is first online, so a board that
+ * never starts MQTT holds neither. The worker sleeps while the link is not wanted and offline.
  */
 #include "sys_mqtt_link.h"
 #include "sys_mqtt_topic.h"
@@ -18,66 +18,98 @@
 #include "sys_wifi.h"
 #include "utils.h"
 
-/* OFFLINE until the next try with Wi-Fi connected; CONNECTING: socket open, CONNECT sent, waiting for the CONNACK. */
+/**
+ * @brief The worker's connection state (`s_mgr.state`). OFFLINE until the next try with Wi-Fi connected; CONNECTING:
+ * socket open, CONNECT sent, waiting for the CONNACK; ONLINE: the session is up.
+ */
 typedef enum {
     SYS_MQTT_LINK_STATE_OFFLINE = 0,
     SYS_MQTT_LINK_STATE_CONNECTING,
     SYS_MQTT_LINK_STATE_ONLINE
 } sys_mqtt_link_conn_state_t;
 
-/* A publish topic ending in "/+" takes on the way out the level the last "+" of the subscribe filter took from the
- * last message in (a session's id), so each reply goes to the one it answers. */
+/**
+ * @brief The most bytes of a channel's peer level, its NUL included.
+ *
+ * A publish topic ending in "/+" takes on the way out the level the last "+" of the subscribe filter took from the last
+ * message in (a session's id), so each reply goes to the one it answers.
+ */
 #define MQTT_PEER_MAX 24u
 
+/** @brief A channel: its publish and subscribe topics, its reader, and the peer its "/+" replies go to. */
 typedef struct {
     char pub_topic[SYS_MQTT_LINK_TOPIC_MAX];
     char sub_topic[SYS_MQTT_LINK_TOPIC_MAX];
-    char peer[MQTT_PEER_MAX]; /* the level the filter's last "+" took from the last message in; "" until one comes */
+    char peer[MQTT_PEER_MAX]; /**< The level the filter's last "+" took from the last message in; "" until then */
     sys_mqtt_link_rx_t rx;
     void *ctx;
     uint8_t id;
     bool in_use;
 } sys_mqtt_link_channel_t;
 
+/** @brief The link's whole state: one instance, `s_mgr`. */
 typedef struct {
-    sys_mqtt_client_t mqtt; /* the link's own: nothing else reaches it */
+    sys_mqtt_client_t mqtt; /**< The link's own client: nothing else reaches it */
     char broker_host[SYS_MQTT_LINK_HOST_MAX];
     uint16_t broker_port;
     sys_mqtt_link_channel_t channels[CONFIG_SYS_MQTT_PROVIDERS_MAX];
-    RingbufHandle_t tx_rb;     /* NULL until the link is first online; then for good (atomic: senders read it) */
-    RingbufHandle_t urgent_rb; /* made with tx_rb, before it */
-    TaskHandle_t worker_task; /* NULL until the first connect; then for good */
-    sys_mqtt_link_conn_state_t state; /* the worker's only */
-    uint64_t retry_at_ms; /* OFFLINE tries again from then */
-    bool is_online;
-    bool connect_enabled;
-    bool initialized;
+    RingbufHandle_t tx_rb;     /**< NULL until the link is first online; then for good (atomic: senders read it) */
+    RingbufHandle_t urgent_rb; /**< Made with tx_rb, before it */
+    TaskHandle_t worker_task;  /**< NULL until the first connect; then for good */
+    sys_mqtt_link_conn_state_t state; /**< The worker's only */
+    uint64_t retry_at_ms;      /**< OFFLINE tries again from then */
+    bool is_online;            /**< The session is up; written under g_mqtt_link_lock */
+    bool connect_enabled;      /**< Wanted: set by sys_mqtt_link_connect, cleared by sys_mqtt_link_disconnect */
+    bool initialized;          /**< sys_mqtt_link_init has run */
 } sys_mqtt_link_t;
 
+/** @brief The log tag. */
 #define TAG "mqtt"
 
-U_MUTEX_DEFINE(g_mqtt_link_lock); /* the channels, the broker, is_online */
+/** @brief Guards the channels, the broker and is_online. */
+U_MUTEX_DEFINE(g_mqtt_link_lock);
 
+/** @brief The link's state (one instance, in PSRAM); see sys_mqtt_link_t. */
 static U_PSRAM_BSS sys_mqtt_link_t s_mgr;
 
-/* The socket to the broker, the client's transport; the worker's only. */
+/** @brief The socket to the broker, the client's transport; used by the worker only. */
 static sys_tcp_t s_sock = SYS_TCP_CLOSED;
 
+/**
+ * @brief The client's transport send: `sys_tcp_send` on the socket.
+ * @param ctx  The socket (a sys_tcp_t *).
+ * @param data The bytes to send.
+ * @param len  Number of bytes in `data`.
+ * @return The bytes sent, or -errno.
+ */
 static int tcp_send(void *ctx, const uint8_t *data, size_t len)
 {
     return sys_tcp_send(ctx, data, len);
 }
 
+/**
+ * @brief The client's transport receive: `sys_tcp_receive` on the socket, never waiting.
+ * @param ctx     The socket (a sys_tcp_t *).
+ * @param[out] buf Receives the bytes read.
+ * @param max_len Size of `buf` in bytes.
+ * @return The bytes read, 0 when nothing came, or -errno.
+ */
 static int tcp_receive(void *ctx, uint8_t *buf, size_t max_len)
 {
     return sys_tcp_receive(ctx, buf, max_len);
 }
 
+/** @brief The client's transport operations over the socket. */
 static const sys_mqtt_transport_ops_t s_tcp_ops = { .send = tcp_send, .receive = tcp_receive };
 
 static void step(void);
 static void on_message(void *ctx, const char *topic, size_t topic_len, const uint8_t *payload, size_t payload_len);
 
+/**
+ * @brief The worker task: one `step` per wake-up. It waits for a notification, for at most CONFIG_SYS_MQTT_POLL_MS
+ * unless the link is idle (not wanted and offline).
+ * @param arg Unused.
+ */
 static void mqtt_worker_task(void *arg)
 {
     (void)arg;
@@ -90,12 +122,23 @@ static void mqtt_worker_task(void *arg)
     vTaskDelete(NULL); /* a FreeRTOS task never returns */
 }
 
+/**
+ * @brief Whether a broker can be used: a host name or address shorter than SYS_MQTT_LINK_HOST_MAX, and a TCP port.
+ * @param host The host name or address, NUL-terminated.
+ * @param port The TCP port.
+ * @return true when both are usable.
+ */
 static bool broker_ok(const char *host, uint16_t port)
 {
     return host != NULL && host[0] != '\0' && strlen(host) < SYS_MQTT_LINK_HOST_MAX && port != 0u;
 }
 
-/* `topic` as a channel's publish (`pub`) or subscribe topic; "" = none. */
+/**
+ * @brief Checks `topic` as a channel's publish (`pub`) or subscribe topic; "" (none) passes.
+ * @param topic The topic or filter, NUL-terminated.
+ * @param pub   true to check it as a publish topic, false as a subscribe filter.
+ * @return NULL, ERR_MQTT_BAD_ARG for NULL, ERR_MQTT_TOPIC_TOO_LONG, or ERR_MQTT_BAD_TOPIC.
+ */
 static err_h check_topic(const char *topic, bool pub)
 {
     if (topic == NULL) {
@@ -112,7 +155,13 @@ static err_h check_topic(const char *topic, bool pub)
     return NULL;
 }
 
-/* `src` into `buf` of `max_len` bytes, its NUL included. */
+/**
+ * @brief Copies `src` into `buf`, its NUL included.
+ * @param src          NUL-terminated text to copy.
+ * @param[out] buf     Receives the text.
+ * @param      max_len Size of `buf` in bytes.
+ * @return NULL, or ERR_MQTT_BUFFER_FULL when the text does not fit.
+ */
 static err_h copy_out(const char *src, char *buf, size_t max_len)
 {
     size_t needed = strlen(src) + 1u;
@@ -123,7 +172,11 @@ static err_h copy_out(const char *src, char *buf, size_t max_len)
     return NULL;
 }
 
-/* The send queues, made once, on the worker, when the link is first online: nothing is queued before. */
+/**
+ * @brief Makes the send queues, once: the urgent one, then the normal one. Called on the worker when the link is first
+ * online, so nothing is queued before.
+ * @return NULL, or ERR_MQTT_NO_MEM when a ringbuffer cannot be made.
+ */
 static err_h make_queues(void)
 {
     if (s_mgr.tx_rb != NULL) {
@@ -141,9 +194,14 @@ static err_h make_queues(void)
     return NULL;
 }
 
-/* Channel `id`, NULL when it is not open. The API on a channel is called by its provider only while it is open (the
- * registry removes a provider only after its create succeeded, and calls its `in` no more once removing it): there it
- * is always found; only the worker, with an id read from the queue, may find none. */
+/**
+ * @brief Finds the open channel `id`. The caller holds g_mqtt_link_lock.
+ *
+ * The calls on an open channel (set_topic, get_topic, close) always find it; sys_mqtt_link_send drops its message when
+ * the channel is not open.
+ * @param id The channel's ID.
+ * @return The channel, or NULL when it is not open.
+ */
 static sys_mqtt_link_channel_t *find_channel_locked(uint8_t id)
 {
     for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
@@ -154,7 +212,10 @@ static sys_mqtt_link_channel_t *find_channel_locked(uint8_t id)
     return NULL;
 }
 
-/* A free channel, NULL when all are in use; the registry's ids are unique, so `id` is never open already. */
+/**
+ * @brief Finds an unused channel slot. The caller holds g_mqtt_link_lock.
+ * @return The free slot, or NULL when all are in use.
+ */
 static sys_mqtt_link_channel_t *free_channel_locked(void)
 {
     for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
@@ -165,9 +226,15 @@ static sys_mqtt_link_channel_t *free_channel_locked(void)
     return NULL;
 }
 
-/* The readers of every channel whose subscribe filter `topic` (`len` bytes, no NUL) matches, into `rx` / `ctx`, their
- * count returned; each such channel takes the level of its filter's last "+" as its peer ("" when it has none or the
- * level does not fit). */
+/**
+ * @brief Finds the readers of every channel whose subscribe filter matches `topic`. Each such channel takes the level of
+ * its filter's last "+" as its peer ("" when it has none or the level does not fit). Takes g_mqtt_link_lock.
+ * @param topic        The message's topic (`len` bytes, no NUL).
+ * @param len          Length of `topic` in bytes.
+ * @param[out] rx      Receives the readers, one per matching channel; room for CONFIG_SYS_MQTT_PROVIDERS_MAX.
+ * @param[out] ctx     Receives the readers' contexts, in step with `rx`.
+ * @return The number of readers written.
+ */
 static size_t find_readers(const char *topic, size_t len, sys_mqtt_link_rx_t *rx, void **ctx)
 {
     size_t count = 0u;
@@ -194,8 +261,13 @@ static size_t find_readers(const char *topic, size_t len, sys_mqtt_link_rx_t *rx
     return count;
 }
 
-/* Whether a channel other than `self` hears `filter`: its subscription is shared, subscribed once and kept while one
- * of them hears it. */
+/**
+ * @brief Whether a channel other than `self` has `filter` as its subscribe filter. Such a subscription is shared: it is
+ * subscribed once and kept while one of them hears it. The caller holds g_mqtt_link_lock.
+ * @param filter The subscribe filter.
+ * @param self   The channel asking; it is not counted.
+ * @return true when another open channel has the same filter.
+ */
 static bool sub_shared_locked(const char *filter, const sys_mqtt_link_channel_t *self)
 {
     for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
@@ -207,7 +279,11 @@ static bool sub_shared_locked(const char *filter, const sys_mqtt_link_channel_t 
     return false;
 }
 
-/* The link's state, kept and told to every channel's reader. */
+/**
+ * @brief Stores the link's online state and tells every open channel's reader: a NULL `data` with `len` 1 when online,
+ * else `len` 0.
+ * @param online The new state.
+ */
 static void set_connection_state(bool online)
 {
     sys_mqtt_link_rx_t rx[CONFIG_SYS_MQTT_PROVIDERS_MAX];
@@ -231,14 +307,19 @@ static void set_connection_state(bool online)
     }
 }
 
-/* Offline, told to the channels, and the socket closed. */
+/**
+ * @brief Goes offline: tells the channels and closes the socket.
+ */
 static void close_session(void)
 {
     set_connection_state(false);
     sys_tcp_close(&s_sock);
 }
 
-/* A failure: reported, the session closed, tried again after the backoff. */
+/**
+ * @brief Handles a failure: reports it, closes the session, and makes the next try after the reconnect backoff.
+ * @param err The failure to report, or NULL when there is none (Wi-Fi was lost).
+ */
 static void retry_later(err_h err)
 {
     if (err != NULL) {
@@ -249,8 +330,15 @@ static void retry_later(err_h err)
     s_mgr.retry_at_ms = board_time_uptime_ms() + CONFIG_SYS_MQTT_RECONNECT_BACKOFF_MS;
 }
 
-/* A channel's subscribe filter changed from `old_sub` to `new_sub`, online: each "" or shared with another channel is
- * left as it is at the broker. */
+/**
+ * @brief Applies a channel's subscribe filter change while online: unsubscribes `old_sub` when `unsub`, subscribes
+ * `new_sub` when `sub`. The caller sets both flags, so an empty or shared filter is left as it is at the broker.
+ * @param old_sub The previous filter.
+ * @param unsub   true to unsubscribe `old_sub`.
+ * @param new_sub The new filter.
+ * @param sub     true to subscribe `new_sub`.
+ * @return NULL, or the error of the unsubscribe or of the subscribe.
+ */
 static err_h sync_sub_topic_online(const char *old_sub, bool unsub, const char *new_sub, bool sub)
 {
     if (unsub) {
@@ -262,7 +350,13 @@ static err_h sync_sub_topic_online(const char *old_sub, bool unsub, const char *
     return NULL;
 }
 
-/* Channel `id`'s publish topic, its "/+" level filled; false when it has none (or no peer yet). */
+/**
+ * @brief Gets channel `id`'s publish topic, its "/+" level filled from the peer.
+ * @param id             The channel's ID.
+ * @param[out] out_topic Receives the NUL-terminated topic.
+ * @param      out_sz    Size of `out_topic` in bytes.
+ * @return true when a topic was written; false when the channel is not open, has no publish topic, or has no peer yet.
+ */
 static bool lookup_pub_topic(uint8_t id, char *out_topic, size_t out_sz)
 {
     U_MUTEX_GUARD(g_mqtt_link_lock);
@@ -284,6 +378,11 @@ static bool lookup_pub_topic(uint8_t id, char *out_topic, size_t out_sz)
     return true;
 }
 
+/**
+ * @brief Publishes every item queued on `rb`, in order. Stops at the first failed publish; that item is dropped.
+ * @param rb The send queue to drain: the urgent one or the normal one.
+ * @return NULL, or the first publish error.
+ */
 static err_h drain_ringbuf(RingbufHandle_t rb)
 {
     size_t item_len = 0u;
@@ -303,6 +402,10 @@ static err_h drain_ringbuf(RingbufHandle_t rb)
     return NULL;
 }
 
+/**
+ * @brief Subscribes at the broker to each distinct subscribe filter of the open channels, once per filter.
+ * @return NULL, or the first subscribe error.
+ */
 static err_h subscribe_all_active(void)
 {
     char topics[CONFIG_SYS_MQTT_PROVIDERS_MAX][SYS_MQTT_LINK_TOPIC_MAX];
@@ -332,7 +435,10 @@ static err_h subscribe_all_active(void)
     return NULL;
 }
 
-/* The socket, then CONNECT. */
+/**
+ * @brief Opens the socket to the broker, then sends CONNECT. The client's ID is the board's name, as it is now.
+ * @return NULL, or the error of the socket or of the CONNECT.
+ */
 static err_h open_session(void)
 {
     char host[SYS_MQTT_LINK_HOST_MAX];
@@ -351,6 +457,9 @@ static err_h open_session(void)
     return sys_mqtt_client_connect(&s_mgr.mqtt);
 }
 
+/**
+ * @brief OFFLINE: once the retry time has come and Wi-Fi is connected, opens the session. A failure is retried later.
+ */
 static void step_offline(void)
 {
     /* Wi-Fi is wanted by the app or the boot, never by the link: it waits for it, with no timeout. */
@@ -366,7 +475,11 @@ static void step_offline(void)
     }
 }
 
-/* A missing CONNACK ends in the client's keepalive timeout. */
+/**
+ * @brief CONNECTING: yields until the CONNACK arrives, then makes the queues, subscribes the channels and goes ONLINE.
+ *
+ * A missing CONNACK ends in the client's keep-alive timeout, which needs a non-zero keep-alive.
+ */
 static void step_connecting(void)
 {
     err_h err = sys_mqtt_client_yield(&s_mgr.mqtt);
@@ -385,6 +498,10 @@ static void step_connecting(void)
     }
 }
 
+/**
+ * @brief ONLINE: when Wi-Fi is lost, closes the session and retries later; else publishes the queued messages and
+ * yields to read the broker. A failure is retried later.
+ */
 static void step_online(void)
 {
     if (!sys_wifi_is_connected()) {
@@ -404,8 +521,11 @@ static void step_online(void)
     }
 }
 
-/* One turn of the connection's state machine and of the queues' draining, on the worker. disconnect() is obeyed here,
- * in any state: a link connecting stops at once, never reaching ONLINE first. */
+/**
+ * @brief One turn of the connection's state machine and of the queues' draining, on the worker.
+ *
+ * A disconnect is obeyed here in any state: a link still connecting stops at once, never reaching ONLINE first.
+ */
 static void step(void)
 {
     if (!s_mgr.connect_enabled) {
@@ -432,7 +552,15 @@ static void step(void)
     }
 }
 
-/* A PUBLISH in, on the worker: to the reader of every channel whose subscribe filter it matches; none, dropped. */
+/**
+ * @brief A PUBLISH arrives, on the worker: it goes to the reader of every channel whose subscribe filter matches the
+ * topic; with none it is dropped, and so is an empty payload.
+ * @param ctx         Unused (the link).
+ * @param topic       The topic (`topic_len` bytes, no NUL).
+ * @param topic_len   Length of `topic` in bytes.
+ * @param payload     The payload, in the client's receive buffer.
+ * @param payload_len Length of `payload` in bytes.
+ */
 static void on_message(void *ctx, const char *topic, size_t topic_len, const uint8_t *payload, size_t payload_len)
 {
     (void)ctx;
@@ -464,7 +592,10 @@ err_h sys_mqtt_link_init(const char *broker_host, uint16_t broker_port)
     return NULL;
 }
 
-/* The worker, made by the first connect and kept; logs what its stack took of the internal heap. */
+/**
+ * @brief Makes the worker task at the first connect and keeps it; logs what its stack took of the internal heap.
+ * @return NULL, or ERR_MQTT_NO_MEM when the task cannot be created.
+ */
 static err_h ensure_worker(void)
 {
     if (s_mgr.worker_task != NULL) {
@@ -616,7 +747,16 @@ void sys_mqtt_link_close(uint8_t id)
     }
 }
 
-/* One item on a send queue: `topic`, its NUL, then `data`; the worker publishes it (drain_ringbuf). */
+/**
+ * @brief Queues one message: an item of `topic`, its NUL and `data`; the worker publishes it (drain_ringbuf).
+ * @param topic   The topic, NUL-terminated.
+ * @param data    The payload.
+ * @param len     Payload length in bytes, 1..SYS_MQTT_MAX_MSG_SIZE.
+ * @param flags   CMD_SEND_URGENT selects the urgent queue; CMD_SEND_NOWAIT gives up at once when the queue is full.
+ * @param wait_ms How long to wait for room when not CMD_SEND_NOWAIT [ms].
+ * @return NULL on success, ERR_MQTT_BAD_ARG for an empty payload, ERR_MQTT_BUFFER_FULL for a payload too long,
+ * ERR_MQTT_NOT_CONNECTED before the queues exist, or ERR_BUSY when there is no room in time.
+ */
 static err_h enqueue(const char *topic, const uint8_t *data, uint32_t len, uint8_t flags, uint32_t wait_ms)
 {
     if (len == 0u) {

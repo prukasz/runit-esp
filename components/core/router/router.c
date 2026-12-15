@@ -1,8 +1,14 @@
+/**
+ * @file router.c
+ * @brief Routing (router.h): the root table, gathered by the linker from every ROUTER_MODULE_REGISTER, and the two
+ * calls that run a root entry (router_call) and a module's op (router_call_op).
+ */
+
 #include "router.h"
 
 ERR_MODULE_DEFINE(MODULE_ID_ROUTER, ERR_ROUTER_MAP)
 
-// The root table: every module's ROUTER_MODULE_REGISTER, gathered by the linker (router.lf).
+/** @brief The root table: every module's ROUTER_MODULE_REGISTER entry, gathered by the linker (router.lf). */
 LINKER_SET_DEFINE(router_modules, router_entry_t);
 
 err_h router_call(const router_entry_t* table, uint32_t count, void* ctx, cmd_in_t in, cmd_out_t* out) {

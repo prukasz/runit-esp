@@ -1,3 +1,9 @@
+/**
+ * @file sys_watch.c
+ * @brief The watches this board runs: the table, the period of each read, the entry each answer makes (pushed out
+ *        of the WATCH port), the ADD, REMOVE and LIST operations, and the removal of a session's watches when the
+ *        session ends.
+ */
 #include "sys_watch.h"
 
 #include <string.h>
@@ -19,6 +25,7 @@ ERR_MODULE_DEFINE(MODULE_ID_WATCH, ERR_SYS_WATCH_MAP)
 #define LAST_OK    1u  // an OK answer, `crc` its CRC (ON_CHANGE)
 #define LAST_ERROR 2u  // an error: the next ones are not sent until an OK goes
 
+/** @brief One watch: its head, the read it runs, its owner, and the state of its last entry. */
 typedef struct {
   bool busy;      // its read is on the router's queue
   uint8_t last;   // LAST_*
@@ -32,11 +39,16 @@ typedef struct {
   uint8_t read[SYS_WATCH_READ_MAX];
 } watch_t;
 
+/** @brief Whether a watch slot holds a watch (head.id is 0 for a free one) */
 #define USED(w) ((w)->head.id != 0u)
 
-/* The watches. Held over a push and a router_inject (neither blocks nor calls back here), never over sys_event. */
+/**
+ * @brief Guards the watches. Held over a push and a router_inject (neither blocks nor calls back here), never over
+ * sys_event.
+ */
 U_MUTEX_DEFINE(sys_watch_mutex);
 
+/** @brief The watch table and the board timer that ticks it */
 static struct {
   watch_t watches[CONFIG_SYS_WATCH_MAX];
   board_timer_t timer;
@@ -48,6 +60,16 @@ static struct {
  * `owner`. A line that does not take it loses it; max_silence sends the value again.
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief The answer of a watch's read: pushes its entry when it is due, or removes the watch when the answer is
+ * too long for an entry.
+ * @param[in] ctx The watch's slot and generation (SYS_WATCH_CTX)
+ * @param[in] cmd The read command (unused)
+ * @param[in] status ROUTER_STATUS_* of the answer
+ * @param[in] data The answer, or the error record
+ * @param[in] len Its bytes
+ * @return NULL; ERR_CMD_OUT_FULL when the answer did not fit an entry (the watch is removed)
+ */
 static err_h on_read(void* ctx, const cmd_req_t* cmd, uint8_t status, const uint8_t* data, uint32_t len) {
   (void)cmd;
   const bool too_long = SYS_WATCH_ENTRY_HEAD + len > CMD_DATA_MAX;
@@ -82,6 +104,10 @@ static err_h on_read(void* ctx, const cmd_req_t* cmd, uint8_t status, const uint
  * The tick (the board timers' task)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief The board timer's step: ages every watch and starts the reads that are due (one at a time per watch).
+ * @param[in] arg Unused
+ */
 static void on_tick(void* arg) {
   (void)arg;
   U_MUTEX_GUARD(sys_watch_mutex);
@@ -139,7 +165,12 @@ err_h sys_watch_add(const sys_watch_head_t* head, cmd_in_t read, uint8_t owner) 
   return NULL;
 }
 
-// Removes the watches of `owner` (CMD_SRC_ALL: of everyone) with `id` (0: every id); how many.
+/**
+ * @brief Removes the watches of an owner, or of every owner, with one id or with every id.
+ * @param[in] owner The owner's id, or CMD_SRC_ALL for everyone
+ * @param[in] id The watch's id, or 0 for every id
+ * @return How many watches were removed
+ */
 static uint32_t remove_watches(uint8_t owner, uint8_t id) {
   uint32_t removed = 0;
   U_MUTEX_GUARD(sys_watch_mutex);
@@ -171,14 +202,19 @@ uint8_t sys_watch_list(sys_watch_info_t out[CONFIG_SYS_WATCH_MAX]) {
   return n;
 }
 
-// A session ended (SESSION_EV_GONE, the peer is the event's source): its watches go with it.
+/**
+ * @brief A session ended (SESSION_EV_GONE, the peer is the event's source): its watches go with it.
+ * @param[in] event The SESSION_EV_GONE event
+ * @param[in] ctx Unused
+ * @return NULL
+ */
 static err_h on_gone(const sys_event_t* event, void* ctx) {
   (void)ctx;
   (void)remove_watches((uint8_t)event->key.source, 0);
   return NULL;
 }
 
-// Before app_main: the tick of the watches this board runs, and the sessions' end.
+/** @brief Runs before app_main: starts the tick of the watches this board runs, and subscribes to the sessions' end. */
 __attribute__((constructor)) static void watch_start(void) {
   uint16_t handle = 0;
   board_timer_init(&s_watch.timer, on_tick, NULL);

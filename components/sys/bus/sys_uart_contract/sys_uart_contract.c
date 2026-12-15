@@ -1,3 +1,9 @@
+/**
+ * @file sys_uart_contract.c
+ * @brief The UART contract's client: a driver subscribes to a port (sys_uart_port_subscribe). The module's error table
+ * is registered here.
+ */
+
 #include "sys_uart_contract.h"
 
 ERR_MODULE_DEFINE(MODULE_ID_UART, ERR_SYS_UART_MAP)
@@ -6,8 +12,12 @@ ERR_MODULE_DEFINE(MODULE_ID_UART, ERR_SYS_UART_MAP)
  * A driver on a port
  * ------------------------------------------------------------------------- */
 
-// The owner's resource: the subscription let go (in the owner's REMOVE, so the caller is the owner); none afterwards
-// even when the port failed.
+/**
+ * @brief The owner's resource: the subscription is let go (in the owner's REMOVE, so the caller is the owner). None is
+ * held afterwards, even when the port failed.
+ * @param arg The subscription (sys_uart_port_t*)
+ * @return NULL, or the port's SUBSCRIBE error
+ */
 static err_h sub_release(void* arg) {
   sys_uart_port_t* sub = arg;
   if (!sub->subscribed) {

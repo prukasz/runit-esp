@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_id.h
+ * @brief The device registry's module number (MODULE_ID_SYS_DEVICE, 0x2F), the ID of its lifecycle ops.
+ */
+
 #pragma once
 
 #include "module_id.h"

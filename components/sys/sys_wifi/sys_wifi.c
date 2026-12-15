@@ -1,11 +1,12 @@
 /**
  * @file sys_wifi.c
- * @brief The board's Wi-Fi station (SYS_WIFI.MD): ESP-IDF's esp_wifi / esp_netif driven by `wanted`.
+ * @brief The board's Wi-Fi station (sys_wifi.md): ESP-IDF's esp_wifi / esp_netif driven by `wanted`.
  *
  * Three threads touch it: callers of the API (the router's work task, the boot), the default event loop (the driver's
- * events) and the board timers' task (the retry, `board_timer`). `g_wifi_lock` guards the state only and is never held across a driver
- * call; `g_wifi_ctl` serialises configure / connect / disconnect / scan, which stop and start the driver. The driver
- * itself is made at the first connect or scan (ensure_driver) and kept: a board that never uses Wi-Fi pays nothing.
+ * events) and the board timers' task (the retry, `board_timer`). `g_wifi_lock` guards the state only and is never held
+ * across a driver call; `g_wifi_ctl` serialises configure / connect / disconnect / scan and the scan's end, which stop
+ * and start the driver. The driver itself is made at the first connect or scan (ensure_driver) and kept: a board that
+ * never uses Wi-Fi pays nothing.
  */
 #include "sys_wifi.h"
 
@@ -21,11 +22,14 @@
 #include "kconfig/sys_wifi.h"
 #include "utils.h"
 
+/** @brief The log tag. */
 #define TAG "wifi"
 
 ERR_MODULE_DEFINE(MODULE_ID_WIFI, ERR_SYS_WIFI_MAP)
 
+/** @brief Guards the fields of s_wifi (never held across a driver call). */
 U_MUTEX_DEFINE(g_wifi_lock);
+/** @brief Serialises configure, connect, disconnect and scan, which start and stop the driver. */
 U_MUTEX_DEFINE(g_wifi_ctl);
 
 /** @brief The station's state; every field under g_wifi_lock. */
@@ -44,7 +48,10 @@ static struct {
 /** @brief The networks of the scan being read out; the event loop's only (scan_done). */
 static U_PSRAM_BSS sys_wifi_ap_t s_found[SYS_WIFI_SCAN_MAX];
 
-/** @brief Joins again after a drop or a refused try while wanted (once, CONFIG_SYS_WIFI_RETRY_MS later). */
+/**
+ * @brief Joins again after a drop or a refused try while wanted (once, CONFIG_SYS_WIFI_RETRY_MS later).
+ * @param ctx Unused.
+ */
 static void retry_cb(void *ctx);
 static board_timer_t s_retry = BOARD_TIMER(retry_cb, NULL); // the driver waits for its first use (ensure_driver)
 
@@ -57,6 +64,10 @@ static bool s_driver;      /**< esp_wifi initialised, in RAM storage and STA mod
  * The driver's events
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Whether the network is wanted (`s_wifi.wanted`, read under g_wifi_lock).
+ * @return true while wanted.
+ */
 static bool is_wanted(void)
 {
     U_MUTEX_GUARD(g_wifi_lock);
@@ -88,7 +99,11 @@ static void retry_cb(void *ctx)
     }
 }
 
-/** @brief Adds an access point to s_found: one entry per SSID (its strongest), the strongest SYS_WIFI_SCAN_MAX. */
+/**
+ * @brief Adds an access point to s_found: one entry per SSID (its strongest), the strongest SYS_WIFI_SCAN_MAX.
+ * @param rec         The access point the driver reported.
+ * @param[in,out] count Entries in s_found; grows by one when a new network fits.
+ */
 static void keep_ap(const wifi_ap_record_t *rec, size_t *count)
 {
     size_t len = strnlen((const char *)rec->ssid, sizeof(rec->ssid));
@@ -160,6 +175,11 @@ static void scan_done(void)
     }
 }
 
+/**
+ * @brief Handles a WIFI_EVENT on the event loop: a scan's end, the station's start, or a lost connection (kept, retried).
+ * @param id   The WIFI_EVENT_* id.
+ * @param data The event's payload (wifi_event_sta_disconnected_t for a disconnect).
+ */
 static void on_wifi_event(int32_t id, const void *data)
 {
     if (id == WIFI_EVENT_SCAN_DONE) {
@@ -180,6 +200,11 @@ static void on_wifi_event(int32_t id, const void *data)
     }
 }
 
+/**
+ * @brief Handles an IP_EVENT on the event loop: the IPv4 address on GOT_IP, its loss on LOST_IP.
+ * @param id   The IP_EVENT_* id.
+ * @param data The event's payload (ip_event_got_ip_t for GOT_IP).
+ */
 static void on_ip_event(int32_t id, const void *data)
 {
     if (id == IP_EVENT_STA_GOT_IP) {
@@ -199,6 +224,13 @@ static void on_ip_event(int32_t id, const void *data)
     }
 }
 
+/**
+ * @brief The event loop's handler for the Wi-Fi and IP event bases; dispatches to on_wifi_event or on_ip_event.
+ * @param arg  Unused.
+ * @param base WIFI_EVENT or IP_EVENT.
+ * @param id   The event id within `base`.
+ * @param data The event's payload.
+ */
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
@@ -213,6 +245,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
  * Control (under g_wifi_ctl)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Turns an ESP-IDF status into an error.
+ * @param rc The status of an ESP-IDF call.
+ * @return NULL for ESP_OK, else ERR_WIFI_HW with the status.
+ */
 static err_h check_esp(esp_err_t rc)
 {
     return (rc == ESP_OK) ? NULL : ERR_NEW(ERR_WIFI_HW, .esp_err = (int32_t)rc);
@@ -220,8 +257,9 @@ static err_h check_esp(esp_err_t rc)
 
 /**
  * @brief The driver, made at its first use (a connect or a scan) and kept: lwIP, the default event loop, the station's
- * interface and esp_wifi with their buffers and tasks. A part that failed is made again by the next call; the parts made
- * stay. Logs what it took of the internal heap.
+ * interface and esp_wifi with their buffers and tasks. A part that failed is made again by the next call; the parts
+ * made stay. Logs what it took of the internal heap.
+ * @return NULL when the driver is up, else the error of the part that failed.
  */
 static err_h ensure_driver(void)
 {
@@ -266,6 +304,7 @@ static err_h ensure_driver(void)
 /**
  * @brief Stops the driver, then, when wanted, starts it on the set network (STA_START joins). The state moves at once:
  * CONNECTING when wanted, else OFF; a driver that does not start is left unwanted.
+ * @return NULL, or the error of the driver's creation or start.
  */
 static err_h apply(void)
 {
@@ -379,6 +418,13 @@ int32_t sys_wifi_get_last_error(void)
     return s_wifi.last_error;
 }
 
+/**
+ * @brief Copies `text` into `buf`, its NUL included.
+ * @param[out] buf     Receives the text.
+ * @param      max_len Size of `buf` in bytes.
+ * @param      text    NUL-terminated text to copy.
+ * @return NULL, ERR_WIFI_BAD_ARG for a NULL `buf`, or ERR_WIFI_BUF_TOO_SMALL when the text does not fit.
+ */
 static err_h copy_text(char *buf, size_t max_len, const char *text)
 {
     if (buf == NULL) {

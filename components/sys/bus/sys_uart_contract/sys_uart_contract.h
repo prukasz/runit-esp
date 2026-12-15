@@ -1,3 +1,8 @@
+/**
+ * @file sys_uart_contract.h
+ * @brief The UART contract (sys_uart_contract): the CONTRACT_UART_OPERATIONS table, its wire structs and the client a
+ * driver uses to subscribe to a port (sys_uart_port_t).
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -15,7 +20,7 @@ extern "C" {
 #endif
 
 /*
- * The UART contract, UART: 0x13xx (SYS_UART_CONTRACT.MD). A port is a device (device_esp32s3_uart, a bridge on I2C or
+ * The UART contract, UART: 0x03xx (sys_uart_contract.md). A port is a device (device_esp32s3_uart, a bridge on I2C or
  * SPI), created by the project with any configuration and reached only by its device ID: no controller number, no
  * provider here. A port has one reader at a time: a device that SUBSCRIBEd (each message to its own op), a C consumer
  * on RX_HOOK (a provider adapter: a way to another board), or a RECEIVE / TRANSACT under way; with none, messages
@@ -48,11 +53,11 @@ typedef enum {
   SYS_UART_PARITY_ODD = 2,   //@alias Odd @description Odd parity
 } sys_uart_parity_e;
 
-/* How long SEND, RECEIVE and TRANSACT wait: the caller's task (a router task for a command) waits with them. */
+/** @brief How long SEND, RECEIVE and TRANSACT wait: the caller's task (a router task for a command) waits with them. */
 //#ref-defines uart_wait @alias UART wait @prefix SYS_UART_WAIT_
 #define SYS_UART_WAIT_MAX_MS 1000u  //@alias Longest wait @description The longest SEND waits for room and RECEIVE / TRANSACT for a message (ms)
 
-/* The rates a port is set to (OP_BAUD and sys_uart_set_baud): any rate between, not a list. */
+/** @brief The rates a port is set to (OP_BAUD and sys_uart_set_baud): any rate between, not a list. */
 //#ref-defines uart_baud @alias UART baud rate @prefix SYS_UART_BAUD_
 #define SYS_UART_BAUD_MIN 1200u     //@alias Lowest @description The lowest baud rate
 #define SYS_UART_BAUD_MAX 5000000u  //@alias Highest @description The highest baud rate (a short cable)
@@ -134,8 +139,10 @@ typedef struct {
 
 SYS_DEVICE_CONTRACT_DECLARE(CONTRACT_UART, MODULE_ID_UART)
 
-/* Events of the UART contract (source = port device ID, channel = 0): OVERFLOW on each overflow of the line's RX FIFO
- * or driver buffer (`dropped` 1: one overflow, bytes lost). A FRAMED candidate failing its CRC is no event. */
+/**
+ * @brief Events of the UART contract (source = port device ID, channel = 0): OVERFLOW on each overflow of the line's RX
+ * FIFO or driver buffer (`dropped` 1: one overflow, bytes lost). A FRAMED candidate failing its CRC is no event.
+ */
 #define UART_EVENTS(X, P) \
   X(P, OVERFLOW, 0x01, SYS_EVENT_NOTIFY, { uint16_t dropped; })
 

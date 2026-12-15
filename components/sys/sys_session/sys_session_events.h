@@ -1,16 +1,9 @@
-#pragma once
-
-#include "sys_event.h"
-#include "sys_session_errors.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/*
- * Events of the sessions: module MODULE_ID_SESSION (0x2C, declared in sys_session_errors.h), source the peer's id,
- * channel 0. They run inline, on the context that noticed it (a driver's RX task, the board timers' task, the caller of
- * sys_session_detach): a listener drops what it keeps for that peer and never blocks.
+/**
+ * @file sys_session_events.h
+ * @brief The events of the sessions: module MODULE_ID_SESSION (0x2C, declared in sys_session_id.h), source the
+ * peer's id, channel 0. They run inline, on the context that noticed it (a driver's RX task, the board timers'
+ * task, the caller of sys_session_detach): a listener drops what it keeps for that peer and never blocks.
+ *
  *   REACHED - a session opened with the peer (its hello came)
  *   GONE    - the session with the peer ended (the dead-man's silence, the provider down, a new boot, NO_SESSION,
  *             detach); `safety` 1: it had the safety flag (sys_system's safe state answers it); `provider` its
@@ -20,6 +13,16 @@ extern "C" {
  *             name from board_name() (the BLE's advertisement, the MQTT client's name)
  * @usage ERR_TRY(sys_event_subscribe(SESSION_GONE_FILTER, on_gone, NULL, SYS_EVENT_RUN_INLINE, &handle));
  */
+#pragma once
+
+#include "sys_event.h"
+#include "sys_session_errors.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** @brief The session events: X(P, NAME, code, flags, { payload }) (sys_event.h). Event codes are wire format. */
 #define SESSION_EVENTS(X, P)                                                   \
   X(P, REACHED, 0x01, 0, {})                                                   \
   X(P, GONE,    0x02, 0, { uint8_t safety; uint8_t provider; uint8_t silent; }) \
@@ -28,7 +31,7 @@ extern "C" {
 
 SYS_EVENTS_DECLARE(SESSION, MODULE_ID_SESSION, SYS)
 
-/** @brief Every peer's REACHED / GONE / LEFT, for sys_event_subscribe. */
+/** @brief Subscription filters for sys_event_subscribe: REACHED, GONE, IDENTITY or LEFT, from any source. */
 #define SESSION_REACHED_FILTER \
   ((sys_event_key_t){.tag = SESSION_EV_REACHED, .source = SYS_EVENT_ANY_SOURCE, .channel = SYS_EVENT_ANY_CHANNEL})
 #define SESSION_GONE_FILTER \

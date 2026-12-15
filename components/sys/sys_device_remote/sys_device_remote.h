@@ -1,3 +1,11 @@
+/**
+ * @file sys_device_remote.h
+ * @brief Devices of other boards (sys_device_remote.md): sets sys_device's remote hook, which sends a remote device's
+ * calls to its board as that board's device command, and keeps the subscriptions to devices: the other boards' to this
+ * board's devices (their events and errors sent out of the module's port REMOTE), and this board's to its remote
+ * devices (what comes is published and reported as the local id's). Nothing depends on it.
+ */
+
 #pragma once
 
 #include "cmd.h"
@@ -9,21 +17,13 @@
    subscribers' sessions, [hdr PUSH, MODULE_ID_REMOTE][id u8][kind u8][data]; the same from the boards whose devices this
    board has. */
 
-/**
- * @file sys_device_remote.h
- * @brief Devices of other boards (SYS_DEVICE_REMOTE.MD): sets sys_device's remote hook, which sends a remote device's calls
- * to its board as that board's device command, and keeps the subscriptions to devices: the other boards' to this
- * board's devices (their events and errors sent out of the module's port REMOTE), and this board's
- * to its remote devices (what comes is published and reported as the local id's). Nothing depends on it.
- */
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
- * @brief Subscribes a peer to a device of this board: its events and errors outside a command go to the peer (SUBSCRIBE).
- * Again for the same peer and device: one subscription. Until UNSUBSCRIBE or the peer is gone.
+ * @brief Subscribes a peer to a device of this board: its events and errors outside a command go to the peer
+ * (SUBSCRIBE). Again for the same peer and device: one subscription. Until UNSUBSCRIBE or the peer is gone.
  * @param[in] id   The device (whether it exists is not checked: an id with no device sends nothing).
  * @param[in] peer The peer (SUBSCRIBE: the command's src).
  * @return NULL when subscribed; ERR_BAD_ARG (CMD_SRC_SELF, NONE or ALL), ERR_SESSION_NO_ROUTE (the peer's session has

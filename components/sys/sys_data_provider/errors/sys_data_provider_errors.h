@@ -1,8 +1,18 @@
+/**
+ * @file sys_data_provider_errors.h
+ * @brief Error definitions of the data provider registry (MODULE_ID_PROVIDER).
+ */
+
 #pragma once
 
 #include "errors.h"
 #include "sys_data_provider_id.h"
 
+/**
+ * @brief Error map of sys_data_provider: one X-Macro row per error (tag, ID, severity, payload).
+ * @param X Called once per row with (M, tag, ID, severity, payload).
+ * @param M The map's first argument, passed through to X.
+ */
 #define ERR_SYS_DATA_PROVIDER_MAP(X, M)                                                                                          \
   X(M, ERR_PROV_NOT_FOUND,    1, ERR_SEV_MEDIUM, { uint8_t provider; })                                                          \
   X(M, ERR_PROV_ID_TAKEN,     2, ERR_SEV_MEDIUM, { uint8_t provider; }) /* create: id taken */                                   \

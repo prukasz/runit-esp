@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_power_supply.c
+ * @brief The POWER_SUPPLY device block (VM_BLK_POWER_SUPPLY): a power mux that selects one of two sources.
+ */
 #include "vm_block_device.h"
 
 /*
@@ -6,9 +10,9 @@
  *  (->SOURCE) | POWER_SUPPLY| ->RESULT
  *             ---------------
  *
- *  VM_BLK_POWER_SUPPLY -- the POWER_SUPPLY contract (SYS_POWER_CONTRACT.MD): a power mux, two switched sources into one load.
+ *  VM_BLK_POWER_SUPPLY -- the POWER_SUPPLY contract (sys_power_contract.md): a power mux, two switched sources into one load.
  *  At most one source is on; a change switches the old one off first and the new one on after the device's delay.
- *  The operation is in the state (`op`, SUPPLY_OP_*). The engine, the kinds of operation, the idle operation and
+ *  The operation is in the state (`op`, CONTRACT_SUPPLY_OP_*). The engine, the kinds of operation, the idle operation and
  *  ENO are in vm_block_device.h.
  *
  *  Operation (op)        Input                              Result            Kind
@@ -23,6 +27,7 @@
 _Static_assert(sizeof(CONTRACT_SUPPLY_value_OP_SOURCE_t) == 1,
                "the POWER_SUPPLY SOURCE argument struct changed: update the table");
 
+/** @brief The POWER_SUPPLY operations the block runs: SOURCE select (CHANGE) and the SOURCE read (READ). */
 static const vm_dev_op_t k_ops[] = {
     VM_DEV_OP(CONTRACT_SUPPLY_OP_SOURCE, VM_DEV_ACT_CHANGE, VM_DEV_R_NONE, 1, VM_DEV_F_U8),
     {.op = CONTRACT_SUPPLY_OP_SOURCE, .act = VM_DEV_ACT_READ, .result = VM_DEV_R_U8, .nfield = 0},

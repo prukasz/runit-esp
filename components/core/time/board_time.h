@@ -1,15 +1,16 @@
+/**
+ * @file board_time.h
+ * @brief The board's clock: one place that sets and reads the time.
+ *
+ * There is no battery clock: the time is a client's gift (board_time_set), kept over a software restart and lost with the
+ * power. It is the system clock (settimeofday), so code that reads the C library's time sees the same one. A clock that
+ * was never set counts from 1970 at the start, so anything before 2020 is "not set".
+ */
+
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
-
-/*
- * The board's clock: one place that sets and reads the time.
- *
- * There is no battery clock: the time is a client's gift (board_time_set), kept over a software restart and lost with the power. It is
- * the system clock (settimeofday), so code that reads the C library's time sees the same one. A clock that was never set counts from
- * 1970 at the start, so anything before 2020 is "not set".
- */
 
 /** @brief 2020-01-01 UTC in ms: a clock reading before it was never set. */
 #define BOARD_TIME_SET_AFTER_MS 1577836800000ull

@@ -1,3 +1,10 @@
+/**
+ * @file router.h
+ * @brief Module routing and root dispatch (router.md), with no queue and no tasks: the op tables, the tree of
+ * module routers and the root table. Builds on cmd.h; a module router compiles without the queue (router_queue.h).
+ * @usage ROUTER_MODULE(my_router, k_ops);
+ */
+
 #pragma once
 
 #include "cmd.h"
@@ -7,13 +14,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @file router.h
- * @brief Module routing and root dispatch (ROUTER.MD), with no queue and no tasks: the op tables, the tree of
- * module routers and the root table. Builds on cmd.h; a module router compiles without the queue (router_queue.h).
- * @usage ROUTER_MODULE(my_router, k_ops);
- */
 
 /* ============================================================================
  * Module routing (per-module op tables)
@@ -40,12 +40,14 @@ typedef struct {
  */
 MUST_USE err_h router_call_op(const router_op_t* table, uint32_t count, void* ctx, cmd_in_t in, cmd_out_t* out);
 
-// Declares a module router in its header.
+/** @brief Declares a module router `fn` in its header (the definition is ROUTER_MODULE in its .c). */
 #define ROUTER_MODULE_DECLARE(fn) MUST_USE err_h fn(CMD_F_PARAMS)
 
-// Defines the module router `fn`: consumes its own key and runs the command of `table` (router_call_op). Prefix
-// `static` for a file-local one.
-#define ROUTER_MODULE(fn, table)                                                                                       \
+/**
+ * @brief Defines the module router `fn`: it consumes its own key and runs the command of `table` (router_call_op).
+ * Prefix `static` for a file-local one.
+ */
+#define ROUTER_MODULE(fn, table)                                                                                     \
   err_h fn(CMD_F_PARAMS) {                                                                                             \
     return router_call_op(table, sizeof(table) / sizeof((table)[0]), ctx, (cmd_in_t){in.data + 1, in.len - 1}, out);   \
   }
@@ -56,8 +58,8 @@ MUST_USE err_h router_call_op(const router_op_t* table, uint32_t count, void* ct
 
 /** @brief A root key and its module router. */
 typedef struct {
-  uint8_t key;
-  cmd_f fn;
+  uint8_t key;  /**< The root key: the module's number */
+  cmd_f fn;     /**< The module's router */
 } router_entry_t;
 
 /**

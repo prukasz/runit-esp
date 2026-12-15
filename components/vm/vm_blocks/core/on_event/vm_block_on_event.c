@@ -1,3 +1,8 @@
+/**
+ * @file vm_block_on_event.c
+ * @brief The ON_EVENT block (VM_BLK_ON_EVENT): emits a one-pass pulse and event value when a matching system event
+ * arrived during the current pass.
+ */
 #include "vm_blocks.h"
 #include "vm_event.h"
 
@@ -23,20 +28,27 @@
  *  - A one-pass pulse: to hold it (event -> wait -> act), put a LATCH below.
  */
 
-/* The filter, as a subscription's: tag = what happened (EVT_TAG(module, code); Any: every event), source = the device
- * that raised it (Any: every device), channel = its pin or channel (Any: every one). */
+/**
+ * @brief The filter, as a subscription's: tag = what happened (EVT_TAG(module, code); Any: every event),
+ * source = the device that raised it (Any: every device), channel = its pin or channel (Any: every one).
+ */
 typedef sys_event_key_t vm_block_on_event_data_t;
 
 _Static_assert(sizeof(vm_block_on_event_data_t) == 8, "vm_block_on_event_data_t must be 8 bytes");
+/** @brief Byte size of ON_EVENT's custom state. */
 #define VM_ON_EVENT_CUSTOM_LEN sizeof(vm_block_on_event_data_t)
 
+/** @brief The outputs of the ON_EVENT block. */
 typedef enum vm_out_on_event_e {
-  VM_OUT_ON_EVENT_VALUE = 0,  // The event's value (last match of the pass).
+  VM_OUT_ON_EVENT_VALUE = 0,  /**< The event's value (last match of the pass) */
 } vm_out_on_event_e;
 
 #include <string.h>
 
-/* Enable-driven: acts only on a pass that holds a matching event. */
+/**
+ * @brief The ON_EVENT run function: enable-driven; acts only on a pass holding at least one matching event.
+ * @param[in] b The block.
+ */
 static void vm_blk_on_event(vm_block_h b) {
   if (!vm_block_is_enabled(b)) {
     vm_block_set_eno(b, false);

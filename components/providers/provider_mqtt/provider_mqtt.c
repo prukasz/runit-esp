@@ -1,6 +1,6 @@
 /**
  * @file provider_mqtt.c
- * @brief The MQTT provider (PROVIDER_MQTT.MD): a channel of sys_mqtt_link, a pair of topics, as a provider. What the
+ * @brief The MQTT provider (provider_mqtt.md): a channel of sys_mqtt_link, a pair of topics, as a provider. What the
  * port takes is published on one, what comes in on the other goes out of the port; up while the link is online.
  */
 
@@ -17,14 +17,21 @@
 
 _Static_assert(PROVIDER_MQTT_TOPIC_MAX == SYS_MQTT_LINK_TOPIC_MAX, "provider_mqtt topic = sys_mqtt_link's");
 
+/** @brief The provider: its base, its RX flags, and whether its two topics are the same (the broker echoes back). */
 typedef struct {
   sys_data_provider_t base;
-  uint8_t rx_flags;  // CMD_SEND_* of what comes in, out of the port
-  bool echo;         // one topic both ways: the broker sends back what the board publishes
+  uint8_t rx_flags;  /**< CMD_SEND_* of what comes in, out of the port */
+  bool echo;         /**< One topic both ways: the broker sends back what the board publishes */
 } provider_mqtt_t;
 
-// The channel's reader, on the link's worker: a message out of the port with the cfg's flags; NULL the link's state.
-// On one topic both ways a framed provider drops the board's own frames (the header's src), the broker's echo.
+/**
+ * @brief The channel's reader, on the link's worker: a message out of the port with the cfg's flags. NULL data is the
+ * link's state (up when `len` is not 0). On one topic both ways a framed provider drops the board's own frames (the
+ * header's src): the broker's echo.
+ * @param ctx  The provider (provider_mqtt_t*)
+ * @param data The message, or NULL for a link state change
+ * @param len  Its size; for a link state change, nonzero when up
+ */
 static void on_mqtt_rx(void* ctx, const uint8_t* data, uint32_t len) {
   provider_mqtt_t* me = ctx;
   if (data == NULL) {
@@ -42,8 +49,15 @@ static void on_mqtt_rx(void* ctx, const uint8_t* data, uint32_t len) {
   data_matrix_send(&me->base.port, me->rx_flags, data, len);
 }
 
-// The port's input: the packet queued on the channel with its flags (NOWAIT: no room, dropped at once; else it waits
-// for room up to CONFIG_PROVIDER_MQTT_SEND_WAIT_MS). What the link does not take is lost.
+/**
+ * @brief The port's input: the packet queued on the channel with its flags (NOWAIT: no room, dropped at once; else it
+ * waits for room up to CONFIG_PROVIDER_MQTT_SEND_WAIT_MS). What the link does not take is lost.
+ * @param self  The port
+ * @param from  The sender's port ID (not used)
+ * @param flags CMD_SEND_* of the packet
+ * @param data  The packet
+ * @param len   Its size
+ */
 static void mqtt_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t flags, const uint8_t* data,
                     uint32_t len) {
   (void)from;
@@ -51,10 +65,22 @@ static void mqtt_in(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_
   err_free(sys_mqtt_link_send((uint8_t)me->base.port.id, data, len, flags, CONFIG_PROVIDER_MQTT_SEND_WAIT_MS));
 }
 
+/**
+ * @brief Whether the topic's NUL comes within its bytes.
+ * @param t The topic
+ * @return true when the topic is NUL-ended
+ */
 static bool topic_ended(const provider_mqtt_topic_t* t) {
   return memchr(t->topic, '\0', sizeof(t->topic)) != NULL;
 }
 
+/**
+ * @brief Creates the provider: checks the cfg, sets the echo flag when both topics are the same, sets FRAMED when the cfg
+ * asks for it, opens the channel on the two topics, and sets UP when the link is online.
+ * @param p      The provider (provider_mqtt_t*)
+ * @param cfg_in The CREATE cfg (provider_mqtt_cfg_t)
+ * @return NULL, ERR_MQTT_BAD_ARG for unknown flags, ERR_MQTT_TOPIC_TOO_LONG for a topic with no NUL, or the link's error
+ */
 static err_h mqtt_create(sys_data_provider_t* p, const void* cfg_in) {
   provider_mqtt_t* me = (provider_mqtt_t*)p;
   const provider_mqtt_cfg_t* cfg = cfg_in;
@@ -63,7 +89,7 @@ static err_h mqtt_create(sys_data_provider_t* p, const void* cfg_in) {
             .len = (uint16_t)PROVIDER_MQTT_TOPIC_MAX, .max_len = (uint16_t)(PROVIDER_MQTT_TOPIC_MAX - 1u));
   me->rx_flags = cfg->rx_flags;
   me->echo = strcmp(cfg->pub_topic.topic, cfg->sub_topic.topic) == 0;
-  // Atomic: once the channel is open the link's worker may set STATE_UP.
+  // FRAMED is set before the channel opens: once it is open, the link's worker may set STATE_UP.
   if ((cfg->flags & PROVIDER_MQTT_FRAMED) != 0u) {
     (void)__atomic_fetch_or(&p->state, (uint8_t)SYS_DATA_PROVIDER_STATE_FRAMED, __ATOMIC_RELAXED);
   }
@@ -74,6 +100,10 @@ static err_h mqtt_create(sys_data_provider_t* p, const void* cfg_in) {
   return NULL;
 }
 
+/**
+ * @brief Closes the channel.
+ * @param p The provider
+ */
 static void mqtt_remove(sys_data_provider_t* p) {
   sys_mqtt_link_close((uint8_t)p->port.id);
 }
@@ -82,6 +112,13 @@ static void mqtt_remove(sys_data_provider_t* p) {
  * Own ops: the topics, read and set while the provider runs
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief Answers with one of the topics as a provider_mqtt_topic_t.
+ * @param p   The provider
+ * @param pub true for the publish topic, false for the subscribe topic
+ * @param out The answer
+ * @return cmd_reply's result, or the link's error
+ */
 static err_h topic_read(const sys_data_provider_t* p, bool pub, cmd_out_t* out) {
   provider_mqtt_topic_t res;
   memset(&res, 0, sizeof(res));
@@ -89,6 +126,13 @@ static err_h topic_read(const sys_data_provider_t* p, bool pub, cmd_out_t* out) 
   return cmd_reply(out, &res, sizeof(res));
 }
 
+/**
+ * @brief Sets one of the topics while the provider runs, and refreshes the echo flag (both topics the same).
+ * @param me  The provider
+ * @param pub true for the publish topic, false for the subscribe topic
+ * @param in  The new topic (provider_mqtt_topic_t)
+ * @return NULL, or ERR_CMD_BAD_LEN, ERR_MQTT_TOPIC_TOO_LONG, or the link's error
+ */
 static err_h topic_write(provider_mqtt_t* me, bool pub, cmd_in_t in) {
   ERR_CHECK(in.len == sizeof(provider_mqtt_topic_t) && in.data != NULL, ERR_CMD_BAD_LEN, .got = (uint16_t)in.len,
             .need = (uint16_t)sizeof(provider_mqtt_topic_t));
@@ -103,26 +147,55 @@ static err_h topic_write(provider_mqtt_t* me, bool pub, cmd_in_t in) {
   return NULL;
 }
 
+/**
+ * @brief Own op read: the publish topic.
+ * @param ctx The provider (sys_data_provider_t*)
+ * @param in  Not used
+ * @param out The answer: the topic
+ * @return NULL, or the read's error
+ */
 static err_h op_pub_topic_read(void* ctx, cmd_in_t in, cmd_out_t* out) {
   (void)in;
   return topic_read(ctx, true, out);
 }
 
+/**
+ * @brief Own op write: the publish topic.
+ * @param ctx The provider (provider_mqtt_t*)
+ * @param in  The new topic (provider_mqtt_topic_t)
+ * @param out Not used
+ * @return NULL, or the write's error
+ */
 static err_h op_pub_topic_write(void* ctx, cmd_in_t in, cmd_out_t* out) {
   (void)out;
   return topic_write(ctx, true, in);
 }
 
+/**
+ * @brief Own op read: the subscribe topic.
+ * @param ctx The provider (sys_data_provider_t*)
+ * @param in  Not used
+ * @param out The answer: the topic
+ * @return NULL, or the read's error
+ */
 static err_h op_sub_topic_read(void* ctx, cmd_in_t in, cmd_out_t* out) {
   (void)in;
   return topic_read(ctx, false, out);
 }
 
+/**
+ * @brief Own op write: the subscribe topic.
+ * @param ctx The provider (provider_mqtt_t*)
+ * @param in  The new topic (provider_mqtt_topic_t)
+ * @param out Not used
+ * @return NULL, or the write's error
+ */
 static err_h op_sub_topic_write(void* ctx, cmd_in_t in, cmd_out_t* out) {
   (void)out;
   return topic_write(ctx, false, in);
 }
 
+/** @brief The provider's own ops: the publish and subscribe topics, each read and written. */
 static const sys_data_provider_op_t k_ops[] = {
     {.op = PROVIDER_MQTT_OP_PUB_TOPIC, .read = op_pub_topic_read, .write = op_pub_topic_write},
     {.op = PROVIDER_MQTT_OP_SUB_TOPIC, .read = op_sub_topic_read, .write = op_sub_topic_write},

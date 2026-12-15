@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_policy_id.h
+ * @brief The module ID of the device fault policy service (MODULE_ID_POLICY), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

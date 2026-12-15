@@ -1,26 +1,40 @@
+/**
+ * @file vm_obj_dyn.c
+ * @brief Dynamic heap-allocated VM object trees (vm_obj_dyn.h): allocation, ownership/depth/cycle checks and recursive
+ * release.
+ */
+
 #include "vm_obj_dyn.h"
 #include "kconfig/vm_core.h"
 #include "vm_errors.h"
 #include "esp_heap_caps.h"
 #include "vm_obj_build.h"
 
-/*
- * Heap objects (vm_obj_dyn.h): allocation with the header in front, the tree rule checked when a tree is linked, and
- * freeing a tree with everything below it.
+/**
+ * @brief Heap capability flags for dynamic objects: internal 8-bit DRAM only, matching the program pool so
+ * per-pass accessor walks never hit PSRAM cache misses.
  */
-
-/* Same caps as the program pool: internal DRAM only. A message tree is walked by accessors on every pass that reads
-   it, so putting it behind the PSRAM cache would make access cost depend on what else is resident. */
 #define VM_DYN_HEAP_CAPS (MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)
 
+/** @brief Live dynamic object registry indexed by slot (VM_OBJ_ID_DYN_BIT | slot). */
 vm_obj_h g_vm_dyn[CONFIG_VM_DYN_MAX];
 
+/**
+ * @brief Builds an ERR_VM_OBJ_OWNERSHIP error node with `reason` and CONFIG_VM_DYN_MAX_DEPTH.
+ * @param[in] reason VM_OWNERSHIP_* reason code.
+ * @return Error handle.
+ */
 static err_h ownership_err(uint8_t reason) {
   return ERR_NEW(ERR_VM_OBJ_OWNERSHIP, .reason = reason, .limit = CONFIG_VM_DYN_MAX_DEPTH);
 }
 
-/* Heap levels from `o` down, `level` counting `o`: within CONFIG_VM_DYN_MAX_DEPTH. A tree built with adopt() is not
-   checked until now, so this bound is also what stops a loop made while building. */
+/**
+ * @brief Verifies that dynamic tree depth from `o` downward (starting at `level`) stays within
+ * CONFIG_VM_DYN_MAX_DEPTH; also catches any cycle built via vm_obj_dyn_adopt().
+ * @param[in] o     Dynamic subtree root.
+ * @param[in] level Current heap nesting level (1-based including `o`).
+ * @return NULL when within limit, or ERR_VM_OBJ_OWNERSHIP (VM_OWNERSHIP_DEPTH).
+ */
 static err_h check_height(vm_obj_h o, uint8_t level) {
   if (level > CONFIG_VM_DYN_MAX_DEPTH) return ownership_err(VM_OWNERSHIP_DEPTH);
   if ((vm_obj_t_e)o->head.d.obj_t != VM_OBJ_PTR) return NULL;
@@ -32,8 +46,11 @@ static err_h check_height(vm_obj_h o, uint8_t level) {
   return NULL;
 }
 
-/* Frees `o` and the heap objects it owns. Arena children stay. The depth bound only matters for a tree that was never
-   linked (linking checks the depth): what it leaves is freed by the next reset. */
+/**
+ * @brief Recursively frees dynamic object `o` and any owned dynamic descendants (leaving arena children untouched).
+ * @param[in] o     Dynamic object to free.
+ * @param[in] depth Current recursion depth (bounded by CONFIG_VM_DYN_MAX_DEPTH for unlinked trees).
+ */
 static void dyn_free(vm_obj_h o, uint8_t depth) {
   if ((vm_obj_t_e)o->head.d.obj_t == VM_OBJ_PTR && depth < CONFIG_VM_DYN_MAX_DEPTH) {
     vm_obj_h* kids = (vm_obj_h*)o->payload;

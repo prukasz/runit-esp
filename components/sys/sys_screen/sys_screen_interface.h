@@ -1,8 +1,8 @@
 /**
- * @file
- * @brief What sys_screen needs of the engine that holds the objects (sys_screen_driver_t): the module knows the engine
- *        only through this table, so it can be swapped, and in tests faked. Called only under the render lock. The
- *        implementation of the table (lvgl_impl) is not tested on the host.
+ * @file sys_screen_interface.h
+ * @brief What sys_screen needs of the engine that holds the objects (sys_screen_driver_t): the module knows
+ *        the engine only through this table, so it can be swapped, and in tests faked. Called only under the
+ *        render lock. The implementation of the table (lvgl_impl) is not tested on the host.
  */
 #pragma once
 
@@ -14,18 +14,32 @@ typedef struct sys_screen_driver_s {
      * @brief Makes an object of `type` (sys_screen_type_e): an empty screen (`parent` NULL) or a widget inside
      * `parent`, and ties `id` to it: when the engine deletes it, for any reason (it, its parent, the reset of the
      * engine), it calls sys_screen_engine_deleted(id).
+     * @param type sys_screen_type_e
+     * @param parent The parent engine object, NULL for a screen
+     * @param id The ID the object is tied to
      * @return The engine's object, NULL when it made none
      */
     void *(*create)(uint8_t type, void *parent, uint8_t id);
-    /** @brief Deletes `obj` and every object inside it, each with its sys_screen_engine_deleted */
+    /**
+     * @brief Deletes `obj` and every object inside it, each with its sys_screen_engine_deleted
+     * @param obj The engine object
+     */
     void (*destroy)(void *obj);
     /**
      * @brief Sets property `prop` (sys_screen_prop_e) of `obj`, of `type` (sys_screen_type_e), to `data`, checked
      * already: one of the type's, `len` its size (0 resets size, colours or font; a text: up to
      * CONFIG_SYS_SCREEN_TEXT_MAX), the pool's room for what it copies.
+     * @param obj The engine object
+     * @param type sys_screen_type_e of `obj`
+     * @param prop sys_screen_prop_e
+     * @param data The value, packed little-endian
+     * @param len Its bytes
      */
     void (*set)(void *obj, uint8_t type, uint8_t prop, const void *data, uint32_t len);
-    /** @brief Shows screen `obj` on the display */
+    /**
+     * @brief Shows screen `obj` on the display
+     * @param obj The engine object of a screen
+     */
     void (*show)(void *obj);
 } sys_screen_driver_t;
 

@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_show_screen.c
+ * @brief The SHOW_SCREEN block (VM_BLK_SHOW_SCREEN): queues a display screen switch on each rising edge of EN.
+ */
 #include "vm_blocks.h"
 
 #include <string.h>
@@ -10,7 +14,7 @@
  *           | SHOW_SCREEN |
  *           ---------------
  *
- *  VM_BLK_SHOW_SCREEN -- Shows a screen of this board's display (SYS_SCREEN.MD) by its ID, the one the app gave it.
+ *  VM_BLK_SHOW_SCREEN -- Shows a screen of this board's display (sys_screen.md) by its ID, the one the app gave it.
  *
  *  - Fires once per rising edge of its enable: a pulse from EDGE, PERIODIC or an event fires it once per pulse; a
  *    block with no enable sources fires once, when the program starts.
@@ -19,23 +23,33 @@
  *  - ENO pulses on the pass the SHOW was queued.
  */
 
+/** @brief Flag tracking previous pass's enable state for rising-edge detection. */
 #define VM_SHOW_SCREEN_F_PREV_EN (1u << 0)
 
+/** @brief The state of a SHOW_SCREEN block: target screen ID and rising-edge state. */
 typedef struct __attribute__((aligned(4))) {
-  uint8_t screen;  // The screen to show: its ID on the board, never 0.
-  uint8_t flags;
-  uint8_t _pad[2];
+  uint8_t screen;   /**< The screen to show: its ID on the board, never 0 */
+  uint8_t flags;    /**< VM_SHOW_SCREEN_F_* edge-detection flags */
+  uint8_t _pad[2];  /**< Padding to 4 bytes */
 } vm_block_show_screen_data_t;
 
 _Static_assert(sizeof(vm_block_show_screen_data_t) == 4, "vm_block_show_screen_data_t must be 4 bytes");
 
+/**
+ * @brief Load-time check: the screen ID is non-zero.
+ * @param[in] b The block.
+ * @return true when the state is valid.
+ */
 static bool vm_verify_show_screen(vm_block_h b) {
   vm_block_show_screen_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
   return d.screen != 0u;
 }
 
-/* Enable-driven, on the rising edge of the enable level. */
+/**
+ * @brief The SHOW_SCREEN run function: queues vm_screen_adapter_show() on each rising edge of EN and pulses ENO.
+ * @param[in] b The block.
+ */
 static void vm_blk_show_screen(vm_block_h b) {
   vm_block_show_screen_data_t state;
   memcpy(&state, vm_block_get_custom_data(b), sizeof(state));

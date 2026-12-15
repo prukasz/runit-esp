@@ -1,8 +1,8 @@
 /**
- * @file
- * @brief Kontrakt wyświetlacza (sys_display_contract): sprawdza argumenty niezależne od urządzenia (NULL,
- *        zakresy) i przekazuje operacje do sys_device_read / sys_device_write. Proste odczyty
- *        (GEOMETRY, HEALTH) idą makrem SYS_DISPLAY_READ. API i błędy: sys_display_contract.h.
+ * @file sys_display_contract.c
+ * @brief Display contract (sys_display_contract): checks the arguments that do not depend on the device (NULL
+ *        pointers, ranges) and passes each operation to SYS_DISPLAY_READ / SYS_DISPLAY_WRITE. GEOMETRY and HEALTH
+ *        have no function here: callers read them with SYS_DISPLAY_READ. API and errors: sys_display_contract.h.
  */
 #include "sys_display_contract.h"
 

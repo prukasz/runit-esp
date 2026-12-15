@@ -1,3 +1,41 @@
+/**
+ * @file sys_io_contract.h
+ * @brief The IO contract, 0x01xx (0x01 the contract, xx its op): the pins of a device, the same ops on every device
+ * that has them (a PWM expander, a GPIO expander, the ESP's own pins).
+ *
+ * Not a module with state: a device implements the ops it can in its table, an op it doesn't have answers
+ * ERR_DEV_UNKNOWN_OP. A device's pin is (device ID, pin); using it is a call of that device's op, the same one a remote
+ * command makes. This header is the caller's side: the contract, SYS_IO_WRITE / SYS_IO_READ (the call, typed by the
+ * contract table) and the wrappers with logic of their own. A device driver (with pins or claiming another one's pin):
+ * sys_io_driver.h.
+ *
+ * - LEVEL: the digital level of a pin, set and read
+ * - TOGGLE: inverts the level of an output pin
+ * - PWM_DUTY: PWM duty of a pin, 0 .. IO_PWM_DUTY_MAX (12 bits); a device with another resolution scales or rejects
+ *   with ERR_RANGE
+ * - PWM_FREQ: PWM frequency of a pin in Hz
+ * - MODE: sets the pin's mode (sys_io_mode_e)
+ * - RESET: puts the pin back to its power-on state
+ * - INTR: arms the pin's interrupt source (sys_io_intr_cfg_t); who gets the events is not part of the contract
+ * - VOLTAGE: the voltage of an analog pin in mV: a DAC output set, an ADC input read
+ * - LEVELS: the levels of many pins in one read: the pins read and the high ones, as masks
+ * - VOLTAGES: the voltages of many pins in one read: a {pin, mV} row per pin read
+ * - AVAILABLE: mask of the pins the device has
+ * - LOCKED: mask of the pins that are locked
+ * - LOCK: locks a pin for the device that depends on it (PCA9685's OE, a chip's RST, an I2C bus's SDA). Always, local
+ * - UNLOCK: unlocks a pin. Always, local
+ * - FAST_DRIVE: the ISR-safe low and high callbacks of a locked output pin. Local
+ * - Events: RISING, FALLING, ADC_OUTSIDE, ADC_INSIDE (IO_EVENTS below)
+ *
+ * A locked pin has an owner, the device whose op called LOCK (sys_device_caller(); SYS_DEVICE_ID_NONE for no device).
+ * The writes LEVEL, TOGGLE, PWM_*, MODE, RESET, INTR, VOLTAGE on it are the owner's alone: it uses the pin with the
+ * same ops as before the lock, and anyone else (another device, the app, a VM program) gets ERR_DEV_PIN_LOCKED{owner}.
+ * A pin no device owns (owner SYS_DEVICE_ID_NONE: the chip's own peripheral) refuses every write. Reads stay allowed.
+ * LOCK and UNLOCK are LOCAL: only a driver's C reaches them (sys_io_claim), never the app or a VM program (the device
+ * router refuses them, ERR_DEV_LOCAL_OP), and UNLOCK is the owner's too (ERR_DEV_PIN_NOT_OWNED{owner}), so a pin a
+ * driver holds can't be taken from under it. Masks are u64 little-endian, bit n = pin n (a device has at most 64
+ * pins). Payloads are packed little-endian structs.
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -11,45 +49,10 @@
 extern "C" {
 #endif
 
-/**
- * @brief The IO contract, 0x01xx (0x01 the contract, xx its op): the pins of a device, the same ops on every device
- * that has them (a PWM expander, a GPIO expander, the ESP's own pins). Not a module with state: a device implements the
- * ops it can in its table, an op it doesn't have answers ERR_DEV_UNKNOWN_OP. A device's pin is (device ID, pin); using
- * it is a call of that device's op, the same one a remote command makes. This header is the caller's side: the
- * contract, SYS_IO_WRITE / SYS_IO_READ (the call, typed by the contract table) and the wrappers with logic of their
- * own. A device driver (with pins or claiming another one's pin): sys_io_driver.h.
- *
- * LEVEL        - the digital level of a pin, set and read
- * TOGGLE       - inverts the level of an output pin
- * PWM_DUTY     - PWM duty of a pin, 0 .. IO_PWM_DUTY_MAX (12 bits); a device with another resolution scales or
- *                rejects with ERR_RANGE
- * PWM_FREQ     - PWM frequency of a pin in Hz
- * MODE         - sets the pin's mode (sys_io_mode_e)
- * RESET        - puts the pin back to its power-on state
- * INTR         - arms the pin's interrupt source (sys_io_intr_cfg_t); who gets the events is not part of the contract
- * VOLTAGE      - the voltage of an analog pin in mV: a DAC output set, an ADC input read
- * LEVELS       - the levels of many pins in one read: the pins read and the high ones, as masks
- * VOLTAGES     - the voltages of many pins in one read: a {pin, mV} row per pin read
- * AVAILABLE    - mask of the pins the device has
- * LOCKED       - mask of the pins that are locked
- * LOCK         - locks a pin for the device that depends on it (PCA9685's OE, a chip's RST, an I2C bus's SDA). Always,
- *                local
- * UNLOCK       - unlocks a pin. Always, local
- * Events       - RISING, FALLING, ADC_OUTSIDE, ADC_INSIDE (IO_EVENTS below)
- *
- * A locked pin has an owner, the device whose op called LOCK (sys_device_caller(); SYS_DEVICE_ID_NONE for no device).
- * The writes LEVEL, TOGGLE, PWM_*, MODE, RESET, INTR, VOLTAGE on it are the owner's alone: it uses the pin with the
- * same ops as before the lock, and anyone else (another device, the app, a VM program) gets ERR_DEV_PIN_LOCKED{owner}.
- * A pin no device owns (owner SYS_DEVICE_ID_NONE: the chip's own peripheral) refuses every write. Reads stay allowed.
- * LOCK and UNLOCK are LOCAL: only a driver's C reaches them (sys_io_claim), never the app or a VM program (the device
- * router refuses them, ERR_DEV_LOCAL_OP), and UNLOCK is the owner's too (ERR_DEV_PIN_NOT_OWNED{owner}), so a pin a
- * driver holds can't be taken from under it. Masks are u64 little-endian, bit n = pin n (a device has at most 64
- * pins). Payloads are packed little-endian structs.
- */
-
+/** @brief The most PWM duty steps of a pin: 12 bits (IO_PWM_DUTY_MAX = 4095). */
 #define IO_PWM_DUTY_MAX 4095u
 
-/* Available modes to set IO to */
+/** @brief Mode of an IO pin (sys_io_mode_e), set by the MODE op. */
 //#ref-enum @alias IO Mode
 typedef enum sys_io_mode_e {
   SYS_IO_MODE_INPUT = 0,                     //@alias Input @description Digital input
@@ -63,7 +66,7 @@ typedef enum sys_io_mode_e {
   SYS_IO_MODE_DAC = 8,                       //@alias DAC @description Analog DAC output
 } sys_io_mode_e;
 
-/* Available interrupt modes */
+/** @brief What an armed pin interrupt fires on (sys_io_intr_mode_e). */
 //#ref-enum @alias Interrupt Mode
 typedef enum sys_io_intr_mode_e {
   SYS_IO_INTR_DISABLE = 0,             //@alias Disable @description Interrupt disabled
@@ -165,7 +168,7 @@ typedef struct {
  * CONTRACT_IO_<OP_NAME>, CONTRACT_IO_key_<OP_NAME>_t and CONTRACT_IO_value_<OP_NAME>_t; a driver writes
  * OP_DECLARE_READ(CONTRACT_IO, OP_NAME) / OP_DECLARE_WRITE(CONTRACT_IO, OP_NAME) and lists OP_ENTRY(CONTRACT_IO,
  * OP_NAME), OP_ENTRY_R, OP_ENTRY_W. Sides: LEVEL RW, TOGGLE W, PWM_DUTY W, PWM_FREQ W, MODE W, RESET W, INTR W, VOLTAGE
- * RW, AVAILABLE R, LOCKED R, LOCK W, UNLOCK W, LEVELS R, VOLTAGES R.
+ * RW, AVAILABLE R, LOCKED R, LOCK W, UNLOCK W, LEVELS R, VOLTAGES R, FAST_DRIVE R.
  */
 #define CONTRACT_IO_OPERATIONS(X, P)                                                                         \
   X(P, OP_LEVEL,        0x00, io_pin_args_t,  io_level_args_t,   0)                                          \
@@ -186,9 +189,11 @@ typedef struct {
 
 SYS_DEVICE_CONTRACT_DECLARE(CONTRACT_IO, MODULE_ID_IO)
 
-/* Events of the IO contract, published by a device for a pin armed with INTR: source = the device, channel = the pin.
- * Flags 0: an edge is code flow (an alert pin, the VM), not something to show by itself. An edge carries the level
- * the pin went to (1 rising, 0 falling), a window the voltage. */
+/**
+ * @brief Events of the IO contract, published by a device for a pin armed with INTR: source = the device, channel = the
+ * pin. Flags 0: an edge is code flow (an alert pin, the VM), not something to show by itself. An edge carries the level
+ * the pin went to (1 rising, 0 falling), a window the voltage.
+ */
 #define IO_EVENTS(X, P)                          \
   X(P, RISING,      0x01, 0, { int32_t level; }) \
   X(P, FALLING,     0x02, 0, { int32_t level; }) \
@@ -210,8 +215,10 @@ typedef struct __attribute__((packed)) {
   uint8_t pin;     /**< Pin index on that device */
 } sys_io_pin_t;
 
+/** @brief The reference of an unused pin: device SYS_IO_PIN_NONE_DEVICE, pin SYS_IO_PIN_NONE_INDEX. */
 #define SYS_IO_PIN_NONE ((sys_io_pin_t){.device = SYS_IO_PIN_NONE_DEVICE, .pin = SYS_IO_PIN_NONE_INDEX})
 
+/** @brief The device and the pin index that mark an unused pin (SYS_IO_PIN_NONE). */
 //#ref-defines io_pin_none @alias Unused pin @prefix SYS_IO_PIN_NONE_ @duplicates
 #define SYS_IO_PIN_NONE_DEVICE SYS_DEVICE_ID_NONE  //@alias Device @description The device of an unused pin: no pin is used when the device is this
 #define SYS_IO_PIN_NONE_INDEX  0xFFu               //@alias Pin @description The pin index of an unused pin
@@ -232,6 +239,9 @@ static inline bool sys_io_pin_valid(sys_io_pin_t p) {
 /**
  * @brief Writes op OP_NAME of the IO contract on pin `p`: its value_t from the contract table, the pin and the fields
  * given (none for OP_TOGGLE, OP_RESET, OP_LOCK, OP_UNLOCK). The compiler checks the field names against the op's frame.
+ * @param p    The pin (sys_io_pin_t)
+ * @param name The op's name, e.g. OP_LEVEL
+ * @param ...  The fields of the op's value_t, by name
  * @return ERR_DEV_UNKNOWN_OP if the device has no such op, ERR_DEV_PIN_LOCKED{owner} for a pin another device locked,
  *         ERR_DEV_PIN_NOT_OWNED{owner} for UNLOCK of one, ERR_RANGE, or the error of the device write
  * @usage ERR_TRY(SYS_IO_WRITE(pin, OP_LEVEL, .level = 1));
@@ -242,9 +252,11 @@ static inline bool sys_io_pin_valid(sys_io_pin_t p) {
 #define SYS_IO_WRITE(p, name, ...) SYS_DEVICE_SET((p).device, CONTRACT_IO, name, .pin = (p).pin, __VA_ARGS__)
 
 /**
- * @brief Reads op OP_NAME of the IO contract on pin `p` into `*answer` (its value_t from the contract table, the pin
- * first).
- * @return As SYS_DEVICE_READ
+ * @brief Reads op OP_NAME of the IO contract on pin `p` into `*answer` (the op's value_t, from the contract table).
+ * @param p      The pin (sys_io_pin_t)
+ * @param name   The op's name, e.g. OP_VOLTAGE
+ * @param answer Pointer to the op's value_t
+ * @return As SYS_DEVICE_GET
  * @usage io_voltage_args_t v; ERR_TRY(SYS_IO_READ(pin, OP_VOLTAGE, &v));
  */
 #define SYS_IO_READ(p, name, answer) SYS_DEVICE_GET((p).device, CONTRACT_IO, name, (answer), .pin = (p).pin)
@@ -262,7 +274,7 @@ MUST_USE err_h sys_io_prepare(sys_io_pin_t p, sys_io_mode_e mode);
  * @brief An open-drain alert / interrupt line as an input: with the pull-up where the device has one (ESP GPIO), else
  * plain (an expander such as the TCA6424A: the board has an external pull-up).
  * @param[in] p The pin
- * @return As sys_io_prepare
+ * @return The error of the device write; a pin that can't do a pull-up is set up as a plain input instead
  */
 MUST_USE err_h sys_io_prepare_input(sys_io_pin_t p);
 

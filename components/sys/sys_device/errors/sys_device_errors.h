@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_errors.h
+ * @brief The device registry's error map (module MODULE_ID_SYS_DEVICE): its own errors, and the ones every device raises.
+ */
+
 #pragma once
 
 #include "errors.h"
@@ -9,6 +14,7 @@
  * on all.
  * ------------------------------------------------------------------------- */
 
+/** @brief The registry's error map: one row per error of MODULE_ID_SYS_DEVICE (X(M, name, code, severity, payload)). */
 #define ERR_SYS_DEVICE_MAP(X, M)                                                                                                                                                                                                               \
   X(M, ERR_DEV_BAD_ID,         1,  ERR_SEV_HIGH,     { uint8_t id; }) /* SYS_DEVICE_ID_NONE */                                                                                                                                                 \
   X(M, ERR_DEV_NOT_FOUND,      2,  ERR_SEV_MEDIUM,   { uint8_t id; })                                                                                                                                                                          \

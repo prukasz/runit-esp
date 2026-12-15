@@ -1,3 +1,9 @@
+/**
+ * @file runit.c
+ * @brief Firmware composition and boot sequence (runit.md): brings up NVS, modules, data-matrix wiring, the error sink
+ * and the board's own devices and project.
+ */
+
 #include "runit.h"
 
 #include <esp_heap_caps.h>
@@ -25,9 +31,15 @@
 #include "sys_watch.h"
 #include "vm_retain.h"
 
+/** @brief Log tag for boot messages. */
 #define TAG __FILE_NAME__
 
-// Every reported chain: the device's policy answers it, the log keeps and sends it, the remote device's peers hear it.
+/**
+ * @brief Error sink callback: runs the device policy on every reported chain, logs it and forwards it to remote-device
+ * peers, reporting any policy response as well.
+ * @param[in] chain Reported error chain.
+ * @param[in] cmd   Originating command context, or NULL.
+ */
 static void error_sink(err_h chain, const cmd_req_t* cmd) {
   err_h response = sys_device_policy_handle(chain);
   sys_log_report(chain, cmd);

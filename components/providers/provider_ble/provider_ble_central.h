@@ -1,13 +1,12 @@
-#pragma once
-
-#include <stdint.h>
-
 /**
  * @file provider_ble_central.h
- * @brief The CREATE config of provider_ble_central (PROVIDER_BLE.MD): an outgoing BLE central connection to another
+ * @brief The CREATE config of provider_ble_central (provider_ble.md): an outgoing BLE central connection to another
  * runIT board (SYS_DATA_PROVIDER_TYPE_BLE_CENTRAL). Connects and reconnects automatically; framed session on `chr`
  * plus optional raw telemetry on `telem`.
  */
+#pragma once
+
+#include <stdint.h>
 
 /** @brief CREATE cfg, 14 B: peer BLE address and target GATT UUIDs. */
 typedef struct __attribute__((packed)) {

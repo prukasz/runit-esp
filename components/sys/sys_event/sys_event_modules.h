@@ -1,5 +1,3 @@
-#pragma once
-
 /**
  * @file sys_event_modules.h
  * @brief Who owns which module of a tag (EVT_TAG(module, code)). Three ranges, so no two publishers share one and a
@@ -12,6 +10,7 @@
  * 0x0000 and 0x00FF are no module: a device's own ops are 0xFFxx, its own events are its type's. The ranges between
  * 0x0100 and 0x7FFF are free.
  */
+#pragma once
 
 /** @brief The module of the own events of device type `type` (its SYS_DEVICE_TYPE_DECLARE ID, 0x0040..0x7FFE). */
 #define SYS_EVENT_MODULE_TYPE(type) ((uint16_t)(0x8000u | (type)))

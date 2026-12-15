@@ -1,3 +1,7 @@
+/**
+ * @file sys_log_router.c
+ * @brief The handlers of the log module's ops: CONFIG (read and set) and ERRORS (the history, by index).
+ */
 #include "sys_log_router.h"
 
 #include "sys_log.h"
@@ -19,6 +23,7 @@ ROUTER_READ(LOG, OP_ERRORS) {
   return cmd_reply(out, reply, 1u + len);
 }
 
+/** @brief The ops of this router: CONFIG (read and write) and ERRORS (read). */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY(LOG, OP_CONFIG),
     ROUTER_ENTRY_R(LOG, OP_ERRORS),

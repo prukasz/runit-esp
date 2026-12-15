@@ -1,6 +1,9 @@
-/*
- * TCA6424A: 24-bit I2C I/O expander, type 0x0042. The whole device is this file: nothing includes it, the rest of
- * the firmware reaches it by its ID and the IO contract's ops.
+/**
+ * @file device_tca6424a.c
+ * @brief TCA6424A: 24-bit I2C I/O expander, type 0x0042.
+ *
+ * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID and the IO
+ * contract's ops.
  */
 #include <string.h>
 
@@ -13,23 +16,19 @@
 
 SYS_DEVICE_TYPE_DECLARE(TCA6424A, 0x0042)
 
-/*******************************************************************************
- * OWN_TCA6424A : own operations (0xFFxx)
- * OP_INT receives edges of `intr_pin` via sys_io_claim_input()
+/**
+ * @brief OWN_TCA6424A operations (0xFFxx): OP_INT receives edges of `intr_pin` via sys_io_claim_input()
  * (LOCAL | ALWAYS | TAIL with sys_event_t).
- ******************************************************************************/
+ */
 #define OWN_TCA6424A_OPERATIONS(X, P) \
   X(P, OP_INT, 0x00, cmd_none_t, sys_event_t, SYS_DEVICE_OP_LOCAL | SYS_DEVICE_OP_ALWAYS | SYS_DEVICE_OP_TAIL)
 
 SYS_DEVICE_OWN_DECLARE(OWN_TCA6424A)
 
-/*******************************************************************************
- * TCA6424A : config & registers
- ******************************************************************************/
-
+/** @brief Pin count and valid 7-bit I2C addresses (ADDR pin low / high). */
 #define TCA6424A_PINS          24u
-#define TCA6424A_I2C_ADDR_LOW  0x22u  // ADDR low
-#define TCA6424A_I2C_ADDR_HIGH 0x23u  // ADDR high
+#define TCA6424A_I2C_ADDR_LOW  0x22u  /**< ADDR low */
+#define TCA6424A_I2C_ADDR_HIGH 0x23u  /**< ADDR high */
 
 /** @brief CREATE's struct (wire format). If a pin is not wired, set it to SYS_IO_PIN_NONE. */
 typedef struct __attribute__((packed)) {
@@ -39,42 +38,59 @@ typedef struct __attribute__((packed)) {
   sys_io_pin_t rst_pin;   /**< Optional active-low reset pin */
 } tca6424a_cfg_t;
 
+/** @brief I2C rate and reset pulse / post-release delay. */
 #define I2C_SPEED_HZ   400000u
-#define RESET_PULSE_MS 10u  // RST low, and the wait after it is released
+#define RESET_PULSE_MS 10u  /**< RST low pulse and wait after release */
 
+/** @brief TCA6424A port 0 register bases and auto-increment flag. */
 #define REG_INPUT_PORT0    0x00u
 #define REG_OUTPUT_PORT0   0x04u
 #define REG_POLARITY_PORT0 0x08u
 #define REG_CONFIG_PORT0   0x0Cu
 #define REG_AUTO_INCREMENT 0x80u
 
+/** @brief Bitmask covering all 24 expander pins. */
 #define PINS_MASK ((1UL << TCA6424A_PINS) - 1u)
 
+/** @brief Driver context of one TCA6424A: pin locks, INT/RST claims, I2C handle, cached registers and edge state. */
 typedef struct {
-  uint8_t id;
-  sys_io_pins_t pins;
-  sys_io_claim_t intr;  // INT: its falling edge runs our INT op
-  sys_io_claim_t rst;   // RST: low holds the chip in reset
-  sys_i2c_dev_t i2c;
+  uint8_t id;                         /**< Device ID */
+  sys_io_pins_t pins;                 /**< Pin availability and ownership state */
+  sys_io_claim_t intr;                /**< INT pin: falling edge triggers OP_INT */
+  sys_io_claim_t rst;                 /**< RST pin: low holds chip in reset */
+  sys_i2c_dev_t i2c;                  /**< Attached I2C device */
 
-  // Registers as last written (the chip has no read-back of its outputs / config worth the bus time)
-  uint8_t output[3];
-  uint8_t config[3];  // 1 = input
-  uint8_t polarity[3];
+  /* Registers as last written (the chip has no read-back of its outputs / config worth the bus time) */
+  uint8_t output[3];                  /**< Cached OUTPUT_PORT0..2 bytes */
+  uint8_t config[3];                  /**< Cached CONFIG_PORT0..2 bytes (1 = input) */
+  uint8_t polarity[3];                /**< Cached POLARITY_PORT0..2 bytes */
 
-  uint32_t cached_inputs;             // the input port at the last read: the base of edge detection
-  uint8_t intr_mode[TCA6424A_PINS];   // sys_io_intr_mode_e per pin
+  uint32_t cached_inputs;             /**< Input port at last read: base for edge detection */
+  uint8_t intr_mode[TCA6424A_PINS];   /**< sys_io_intr_mode_e per pin */
 } tca_t;
 
+/** @brief Device context type for OP_DECLARE_* handlers. */
 #define SYS_DEVICE_CTX tca_t
 
 /* ---- Chip access ---- */
 
+/**
+ * @brief Writes 3 consecutive port registers starting at `reg0` using auto-increment.
+ * @param[in] c    Driver context.
+ * @param[in] reg0 Base register address.
+ * @param[in] regs 3 port bytes.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_write_regs(tca_t* c, uint8_t reg0, const uint8_t regs[3]) {
   return sys_i2c_reg_write(&c->i2c, reg0 | REG_AUTO_INCREMENT, regs, 3);
 }
 
-// Applies `state` to the bits selected by `mask` of a 24-bit value kept as three port bytes.
+/**
+ * @brief Updates bits selected by `mask` to `state` across a 3-byte port register cache.
+ * @param[in,out] port  Cached 3-byte port array.
+ * @param[in]     mask  24-bit bitmask of bits to change.
+ * @param[in]     state 24-bit target bit values.
+ */
 static void port_update(uint8_t port[3], uint32_t mask, uint32_t state) {
   for (uint8_t i = 0; i < 3; i++) {
     const uint8_t m = (mask >> (8 * i)) & 0xFFu;
@@ -83,16 +99,36 @@ static void port_update(uint8_t port[3], uint32_t mask, uint32_t state) {
   }
 }
 
+/**
+ * @brief Updates the output latch cache for `mask` and writes all 3 output port registers.
+ * @param[in,out] c     Driver context.
+ * @param[in]     mask  24-bit pin bitmask.
+ * @param[in]     state 24-bit output levels.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_set_pins(tca_t* c, uint32_t mask, uint32_t state) {
   port_update(c->output, mask, state);
   return chip_write_regs(c, REG_OUTPUT_PORT0, c->output);
 }
 
+/**
+ * @brief Updates the direction configuration cache for `mask` and writes all 3 config port registers.
+ * @param[in,out] c     Driver context.
+ * @param[in]     mask  24-bit pin bitmask.
+ * @param[in]     state 24-bit direction bits (1 = input).
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_set_config(tca_t* c, uint32_t mask, uint32_t state) {
   port_update(c->config, mask, state);
   return chip_write_regs(c, REG_CONFIG_PORT0, c->config);
 }
 
+/**
+ * @brief Reads all 3 input port registers into a 24-bit pin mask.
+ * @param[in]  c      Driver context.
+ * @param[out] levels 24-bit sampled input levels.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_get_pins(tca_t* c, uint32_t* levels) {
   uint8_t in[3];
   ERR_TRY(sys_i2c_reg_read(&c->i2c, REG_INPUT_PORT0 | REG_AUTO_INCREMENT, in, sizeof(in)));
@@ -100,9 +136,15 @@ static err_h chip_get_pins(tca_t* c, uint32_t* levels) {
   return NULL;
 }
 
-/* The one read of the input port once pins are armed. It releases INT, so it also publishes what changed on the armed
- * pins since the last read: an edge any read saw and kept to itself (a LEVEL read of another pin, the first one after
- * a reset) would never be seen again, and a line that latches (an alert of a chip behind this one) would stay so. */
+/**
+ * @brief Reads the input port (releasing INT) and publishes any configured edges since `cached_inputs`.
+ *
+ * Every input read goes through this helper so an edge observed during a LEVEL read or first read after reset is never
+ * lost and latched downstream alert lines cannot stay stuck.
+ *
+ * @param[in,out] c Driver context.
+ * @return First error encountered, or NULL.
+ */
 static err_h sync_inputs(tca_t* c) {
   uint32_t now;
   ERR_TRY(chip_get_pins(c, &now));
@@ -124,21 +166,33 @@ static err_h sync_inputs(tca_t* c) {
   return err;
 }
 
-/* The interrupt of the line INT is wired to, on that pin's device: off while the chip is in reset or its pins are let
- * go, where the line means nothing and floods that device with edges. */
+/**
+ * @brief Configures the interrupt mode on the host pin wired to INT (disabled while in reset or suspended).
+ * @param[in] c    Driver context.
+ * @param[in] mode sys_io_intr_mode_e.
+ * @return NULL on success or when no INT pin is wired, else IO error.
+ */
 static err_h int_line_arm(tca_t* c, uint8_t mode) {
   return c->intr.locked ? SYS_IO_WRITE(c->intr.pin, OP_INTR, .cfg = {.mode = mode}) : NULL;
 }
 
-/* Writes the cached registers back: at create and after a resume (the chip is at its defaults after a reset).
- * Outputs first, then the direction: a pin that becomes an output never shows the chip's default latch (1). */
+/**
+ * @brief Writes cached output, polarity and direction registers back to the chip (outputs before direction so a pin
+ * becoming an output never glitches to the power-on 1).
+ * @param[in] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_restore(tca_t* c) {
   ERR_TRY(chip_write_regs(c, REG_OUTPUT_PORT0, c->output));
   ERR_TRY(chip_write_regs(c, REG_POLARITY_PORT0, c->polarity));
   return chip_write_regs(c, REG_CONFIG_PORT0, c->config);
 }
 
-// Every pin an input, as after a reset. The cache keeps the wanted direction (RESUME writes it back).
+/**
+ * @brief Switches all 24 pins to high-impedance inputs while leaving the cached `c->config` intact for resume.
+ * @param[in] c Driver context.
+ * @return NULL on success, or I2C error.
+ */
 static err_h chip_release_all(tca_t* c) {
   const uint8_t inputs[3] = {0xFF, 0xFF, 0xFF};
   return chip_write_regs(c, REG_CONFIG_PORT0, inputs);
@@ -146,21 +200,17 @@ static err_h chip_release_all(tca_t* c) {
 
 /* ---- Event: the INT pin fell ---- */
 
-/*******************************************************************************
- * OWN_TCA6424A : OP_INT (event, LOCAL | ALWAYS | TAIL)
- * Reads the inputs (releasing INT) and publishes each armed pin's edge; ignored
- * while suspended because the chip is in reset.
- ******************************************************************************/
+/**
+ * @brief OWN_TCA6424A OP_INT (event, LOCAL | ALWAYS | TAIL): reads inputs (releasing INT) and publishes armed edges;
+ * ignored while suspended because the chip is held in reset.
+ */
 OP_DECLARE_EVENT(OWN_TCA6424A, OP_INT) {
   return sys_device_self_suspended() ? NULL : sync_inputs(c);
 }
 
 /* ---- IO contract ---- */
 
-/*******************************************************************************
- * CONTRACT_IO : OP_MODE (write)
- * Configures pin direction (input or push-pull output).
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_MODE (write): configures pin direction (input or push-pull output). */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_MODE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   ERR_CHECK(args->mode == SYS_IO_MODE_INPUT || args->mode == SYS_IO_MODE_OUTPUT_PUSH_PULL, ERR_IO_MODE_UNSUPPORTED,
@@ -168,20 +218,14 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_MODE) {
   return chip_set_config(c, 1UL << args->pin, args->mode == SYS_IO_MODE_INPUT ? (1UL << args->pin) : 0);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_LEVEL (write)
- * Drives the pin's output latch.
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_LEVEL (write): drives the pin's output latch. */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_LEVEL) {
   ERR_CHECK(args->level <= 1, ERR_BAD_ARG);
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   return chip_set_pins(c, 1UL << args->pin, args->level ? (1UL << args->pin) : 0);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_LEVEL (read)
- * Samples the chip's pin level (or returns cached inputs while suspended).
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_LEVEL (read): samples the pin level (or returns cached inputs while suspended). */
 OP_DECLARE_READ(CONTRACT_IO, OP_LEVEL) {
   ERR_TRY(sys_io_pins_check(&c->pins, c->id, args->pin));
   if (!sys_device_self_suspended()) {
@@ -190,10 +234,7 @@ OP_DECLARE_READ(CONTRACT_IO, OP_LEVEL) {
   return CMD_REPLY(CONTRACT_IO, OP_LEVEL, .pin = args->pin, .level = (c->cached_inputs & (1UL << args->pin)) != 0);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_LEVELS (read)
- * Every pin asked from one read of the input registers: each is read.
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_LEVELS (read): samples all requested pins in a single input-port read. */
 OP_DECLARE_READ(CONTRACT_IO, OP_LEVELS) {
   ERR_TRY(sys_io_pins_check_mask(&c->pins, c->id, args->pins));
   if (!sys_device_self_suspended()) {
@@ -202,20 +243,14 @@ OP_DECLARE_READ(CONTRACT_IO, OP_LEVELS) {
   return CMD_REPLY(CONTRACT_IO, OP_LEVELS, .read = args->pins, .high = c->cached_inputs & args->pins);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_TOGGLE (write)
- * Flips the pin's output latch.
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_TOGGLE (write): flips the pin's output latch. */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_TOGGLE) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   return chip_set_pins(c, 1UL << args->pin,
                        (c->output[args->pin >> 3] & (1u << (args->pin & 7u))) ? 0 : (1UL << args->pin));
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_RESET (write)
- * Restores a single pin to power-on state: input, latch low, interrupt off.
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_RESET (write): restores a single pin to input, latch low, interrupt disabled. */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_RESET) {
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
   c->intr_mode[args->pin] = SYS_IO_INTR_DISABLE;
@@ -223,10 +258,7 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_RESET) {
   return chip_set_config(c, 1UL << args->pin, 1UL << args->pin);
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_INTR (write)
- * Digital edges only via INT; ADC modes unsupported and `debounce` is ignored.
- ******************************************************************************/
+/** @brief CONTRACT_IO OP_INTR (write): sets digital edge mode via INT (ADC modes unsupported; debounce ignored). */
 OP_DECLARE_WRITE(CONTRACT_IO, OP_INTR) {
   ERR_CHECK(args->cfg.mode <= SYS_IO_INTR_ADC_WINDOW_INSIDE && args->cfg.debounce <= 1, ERR_BAD_ARG);
   ERR_TRY(sys_io_pins_check_free(&c->pins, c->id, args->pin));
@@ -235,19 +267,15 @@ OP_DECLARE_WRITE(CONTRACT_IO, OP_INTR) {
   return NULL;
 }
 
-/*******************************************************************************
- * CONTRACT_IO : OP_AVAILABLE / OP_LOCKED / OP_LOCK / OP_UNLOCK
- * Shared pin availability and ownership handlers (SYS_IO_PINS_HANDLERS).
- ******************************************************************************/
+/** @brief Shared pin availability and ownership handlers (SYS_IO_PINS_HANDLERS). */
 SYS_IO_PINS_HANDLERS
 
 /* ---- Lifecycle ---- */
 
-/*******************************************************************************
- * CONTRACT_SYS_DEVICE : OP_RESET (write)
- * Resets unlocked pins to input/low/no-intr while preserving owner-locked pins,
- * their interrupt modes included.
- ******************************************************************************/
+/**
+ * @brief CONTRACT_SYS_DEVICE OP_RESET (write): resets unlocked pins to input/low/no-intr while preserving owner-locked
+ * pins and their interrupt modes.
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   const uint32_t free_pins = ~(uint32_t)c->pins.locked & PINS_MASK;
   for (uint8_t pin = 0; pin < TCA6424A_PINS; pin++) {
@@ -260,11 +288,11 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   return sync_inputs(c);
 }
 
-/*******************************************************************************
- * TCA6424A : suspend (lifecycle)
- * Disarms the INT line, then holds the chip in reset (RST low) or configures
- * every pin as input when no RST pin is wired. Every step runs.
- ******************************************************************************/
+/**
+ * @brief Suspends the TCA6424A: disarms INT, then holds RST low (or switches all pins to inputs if no RST is wired).
+ * @param[in] c Driver context.
+ * @return First error encountered, or NULL.
+ */
 static err_h suspend(tca_t* c) {
   err_h err = NULL;
   ERR_KEEP_FIRST(err, int_line_arm(c, SYS_IO_INTR_DISABLE));
@@ -276,12 +304,11 @@ static err_h suspend(tca_t* c) {
   return err;
 }
 
-/*******************************************************************************
- * TCA6424A : resume (lifecycle)
- * Releases RST, restores register state, arms the INT line again and publishes
- * what changed on the armed pins meanwhile (armed first: a later change pulls
- * INT again); a failing resume leaves the device suspended.
- ******************************************************************************/
+/**
+ * @brief Resumes the TCA6424A: releases RST, restores registers, re-arms INT and syncs missed edges.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or I2C/IO error.
+ */
 static err_h resume(tca_t* c) {
   if (c->rst.locked) {
     ERR_TRY(sys_io_claim_drive(&c->rst, true));
@@ -292,11 +319,14 @@ static err_h resume(tca_t* c) {
   return sync_inputs(c);
 }
 
-/*******************************************************************************
- * TCA6424A : create (init)
- * Initializes pin state (all inputs, latches low), releases RST before I2C
- * attach/restore, arms INT falling edge and caches initial inputs.
- ******************************************************************************/
+/**
+ * @brief Creates a TCA6424A expander: releases RST, attaches I2C, writes initial register state, arms INT and caches
+ * initial input levels.
+ * @param[in]  id  Device ID.
+ * @param[out] c   Driver context.
+ * @param[in]  cfg Configuration struct.
+ * @return NULL on success, or init error.
+ */
 static err_h create(uint8_t id, tca_t* c, const tca6424a_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->i2c_addr, TCA6424A_I2C_ADDR_LOW, TCA6424A_I2C_ADDR_HIGH);
   c->id = id;
@@ -321,12 +351,7 @@ static err_h create(uint8_t id, tca_t* c, const tca6424a_cfg_t* cfg) {
   return chip_get_pins(c, &c->cached_inputs);
 }
 
-/*******************************************************************************
- * TCA6424A : type registration (k_ops & SYS_DEVICE_TYPE_DEFINE)
- * Exposes lifecycle reset, IO contract + shared pin handlers, and own
- * OP_INT edge handler.
- ******************************************************************************/
-
+/** @brief Operations supported by TCA6424A: lifecycle reset, IO contract, shared pin handlers and OWN_TCA6424A OP_INT. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY_W(CONTRACT_IO, OP_MODE),  OP_ENTRY(CONTRACT_IO, OP_LEVEL), OP_ENTRY_W(CONTRACT_IO, OP_TOGGLE),

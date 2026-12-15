@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_display_id.h
  * @brief The number of the sys_display_contract module (module_id.h): MODULE_ID_DISPLAY, also the display
  *        contract's ID.
  */

@@ -1,3 +1,22 @@
+/**
+ * @file sys_power_monitor_contract.h
+ * @brief The power monitor contract, PMON: 0x04xx, where 0x04 is the contract and xx its op. Readings of a measured
+ * channel and its hardware current alerts.
+ *
+ * A device implements the ops it can (OPS lists them); a channel it doesn't have answers ERR_POWER_BAD_CHANNEL.
+ * Readings are signed: a reversed shunt reports a negative current, not a wrapped one. Readings are allowed while
+ * suspended.
+ *
+ * - VOLTAGE: the channel's bus voltage in mV
+ * - CURRENT: the channel's current in mA
+ * - ALERT: arms a hardware current alert of the channel at a threshold in mA (sys_power_alert_e)
+ * - POWER: the channel's power in mW
+ * - Events: OCP_WARNING, OCP_CRITICAL (PMON_EVENTS below)
+ *
+ * @usage int32_t mA; ERR_TRY(SYS_DEVICE_GET(ina, CONTRACT_PMON, OP_CURRENT, &mA, .channel = 1));
+ *        ERR_TRY(SYS_DEVICE_SET(ina, CONTRACT_PMON, OP_ALERT, .channel = 1, .alert = SYS_POWER_ALERT_OCP_WARNING,
+ *                               .threshold_mA = 1500));
+ */
 #pragma once
 
 #include "sys_power_monitor_id.h"
@@ -7,22 +26,7 @@
 extern "C" {
 #endif
 
-/*
- * The power monitor contract, PMON: 0x04xx, where 0x04 is the contract and xx its op. Readings of a measured channel
- * and its hardware current alerts. A device implements the ops it can (OPS lists them); a channel it doesn't have
- * answers ERR_POWER_BAD_CHANNEL. Readings are signed: a reversed shunt reports a negative current, not a wrapped one.
- * Readings are allowed while suspended.
- * VOLTAGE - the channel's bus voltage in mV
- * CURRENT - the channel's current in mA
- * ALERT   - arms a hardware current alert of the channel at a threshold in mA (sys_power_alert_e)
- * POWER   - the channel's power in mW
- * Events  - OCP_WARNING, OCP_CRITICAL (PMON_EVENTS below)
- * @usage int32_t mA; ERR_TRY(SYS_DEVICE_GET(ina, CONTRACT_PMON, OP_CURRENT, &mA, .channel = 1));
- *        ERR_TRY(SYS_DEVICE_SET(ina, CONTRACT_PMON, OP_ALERT, .channel = 1, .alert = SYS_POWER_ALERT_OCP_WARNING,
- *                               .threshold_mA = 1500));
- */
-
-/* Available current alerts of a monitor channel */
+/** @brief A monitor channel's current alert (sys_power_alert_e): the warning or the critical threshold. */
 //#ref-enum @alias Current Alert
 typedef enum sys_power_alert_e {
   SYS_POWER_ALERT_OCP_WARNING = 0,   //@alias Warning @description OCP warning threshold
@@ -53,8 +57,10 @@ typedef struct __attribute__((packed)) {
 
 SYS_DEVICE_CONTRACT_DECLARE(CONTRACT_PMON, MODULE_ID_PMON)
 
-/* Events of the contract, published by a device for an armed alert: source = the device, channel = the measured
- * channel, the payload the current that crossed it. Codes match sys_power_kind_e for automatic matrix mapping. */
+/**
+ * @brief Events of the contract, published by a device for an armed alert: source = the device, channel = the measured
+ * channel, the payload is the current that crossed it. Codes match sys_power_kind_e for automatic matrix mapping.
+ */
 #define PMON_EVENTS(X, P)                                                           \
   X(P, OCP_WARNING,  SYS_POWER_KIND_OCP_WARNING,  SYS_EVENT_NOTIFY, { int32_t mA; }) \
   X(P, OCP_CRITICAL, SYS_POWER_KIND_OCP_CRITICAL, SYS_EVENT_NOTIFY, { int32_t mA; })

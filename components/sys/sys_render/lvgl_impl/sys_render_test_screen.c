@@ -1,9 +1,9 @@
 /**
- * @file
+ * @file sys_render_test_screen.c
  * @brief Built-in LVGL 9.3 diagnostic test screen for sys_render (OP_TEST_SCREEN).
  *        Draws a full-frame border, origin marker (0,0), RGB colour swatches, animated bar and
- *        live uptime counter so SPI wiring, BGR/invert flags, rotation and DMA flushes can be
- *        verified at a glance.
+ *        a live counter of the seconds since it was drawn, so SPI wiring, BGR/invert flags, rotation
+ *        and DMA flushes can be verified at a glance.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,9 +11,13 @@
 #include "lvgl.h"
 #include "sys_render_test_screen.h"
 
+/** @brief The test screen's timer, NULL when none is active */
 static lv_timer_t *s_test_timer;
+/** @brief The animated bar of the test screen */
 static lv_obj_t *s_test_bar;
+/** @brief The live counter label of the test screen */
 static lv_obj_t *s_test_tick_lbl;
+/** @brief Timer ticks since the screen was drawn (100 ms each) */
 static uint32_t s_test_ticks;
 
 void sys_render_lvgl_clear_test_screen(bool delete_timer)
@@ -27,6 +31,10 @@ void sys_render_lvgl_clear_test_screen(bool delete_timer)
     s_test_ticks = 0;
 }
 
+/**
+ * @brief The timer callback: counts a tick, moves the bar and updates the counter label.
+ * @param[in] t The timer (unused)
+ */
 static void test_timer_cb(lv_timer_t *t)
 {
     (void)t;
@@ -41,6 +49,13 @@ static void test_timer_cb(lv_timer_t *t)
     }
 }
 
+/**
+ * @brief Makes one colour swatch: a 62 x 54 box filled with `rgb`, labelled with `text`.
+ * @param[in] parent The object the swatch is created in
+ * @param[in] rgb The fill colour, 0xRRGGBB
+ * @param[in] text The label shown in the box
+ * @return The box
+ */
 static lv_obj_t *make_swatch(lv_obj_t *parent, uint32_t rgb, const char *text)
 {
     lv_obj_t *box = lv_obj_create(parent);

@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_router.c
  * @brief Remote interface of sys_render (router/sys_render_router.h): maps RENDER_OPERATIONS onto
  *        sys_render_* and self-registers under MODULE_ID_RENDER.
  */
@@ -40,6 +40,7 @@ ROUTER_WRITE(RENDER, OP_TEST_SCREEN)
     return sys_render_test_screen();
 }
 
+/** @brief The ops this router serves: ROUTER_ENTRY gives an op its read and write, ROUTER_ENTRY_W write only */
 static const router_op_t k_ops[] = {
     ROUTER_ENTRY(RENDER, OP_INSTALL),     ROUTER_ENTRY_W(RENDER, OP_RESET),
     ROUTER_ENTRY(RENDER, OP_ROTATION),    ROUTER_ENTRY_W(RENDER, OP_START),

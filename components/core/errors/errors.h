@@ -1,17 +1,18 @@
-#pragma once
-
 /**
  * @file errors.h
- * @brief The public API of the error chains (ERRORS.MD): the node (opaque), reading it, the severity of a node and of
+ * @brief The public API of the error chains (errors.md): the node (opaque), reading it, the severity of a node and of
  * a chain, the chain's queries, freeing and reporting. Creating and propagating are the macros of err_macros.h,
  * included here; the core tags are in errors/core_errors.h, included here too. A module includes this file only.
  */
+
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
+/** @brief Marks a function whose result must not be dropped (warn_unused_result). */
 #ifndef MUST_USE
 #define MUST_USE __attribute__((warn_unused_result))
 #endif
@@ -99,7 +100,7 @@ bool err_drop(err_h* err, uint32_t tag);
 
 /**
  * @brief Severity: each tag has one, in its module's map. How a device reacts to it is decided by its error policy
- * (SYS_DEVICE.MD).
+ * (sys_device.md).
  */
 //#ref-enum @alias Error Severity
 typedef enum {

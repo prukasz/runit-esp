@@ -1,5 +1,8 @@
-/*
- * Servo: a hobby servo on a PWM pin of any device with the IO contract (an ESP GPIO, a PCA9685 channel), at 50 Hz.
+/**
+ * @file device_servo.c
+ * @brief Servo: a hobby servo on a PWM pin of any device with the IO contract (an ESP GPIO, a PCA9685 channel),
+ * at 50 Hz, type 0x0048.
+ *
  * The whole device is this file: nothing includes it, the rest of the firmware reaches it by its ID and its own ops.
  * An angle servo moves to an angle between its limits; a continuous one runs at a speed, -100..100 %, stopped in the
  * middle of the pulse range. Positions are tenths of the unit on the wire (905 = 90.5 degrees); in byte mode 0..255
@@ -20,14 +23,14 @@ typedef struct __attribute__((packed)) {
   int16_t value_x10;  /**< Target position in tenths of unit */
 } servo_set_t;
 
-/*******************************************************************************
- * OWN_SERVO : own operations
- *   OP_HOME    - to default_pos (+ trim)
- *   OP_TRIM    - the trim, applied by the next move
- *   OP_TARGET  - move to a position
- *   OP_PULSE   - the pulse last sent in us (0 = not driven)
- *   OP_RELEASE - no pulse: the servo goes limp until the next move
- ******************************************************************************/
+/**
+ * @brief OWN_SERVO operations table:
+ * - OP_HOME: move to default_pos (+ trim)
+ * - OP_TRIM: set trim, applied on the next move
+ * - OP_TARGET: move to a target position
+ * - OP_PULSE: read last pulse width in us (0 = not driven)
+ * - OP_RELEASE: stop driving pulses so the servo goes limp until the next move
+ */
 #define OWN_SERVO_OPERATIONS(X, P)                         \
   X(P, OP_HOME,    0x00, cmd_none_t, cmd_none_t,   0)      \
   X(P, OP_TRIM,    0x01, cmd_none_t, servo_trim_t, 0)      \
@@ -37,6 +40,7 @@ typedef struct __attribute__((packed)) {
 
 SYS_DEVICE_OWN_DECLARE(OWN_SERVO)
 
+/** @brief Mechanical type of the servo. */
 //#ref-enum @alias Servo Type
 typedef enum servo_type_e {
   SERVO_TYPE_ANGLE = 0,       //@alias Angle servo @description Angle servo: moves to angle between limits
@@ -57,29 +61,43 @@ typedef struct __attribute__((packed)) {
   uint16_t deadband_us;   /**< Continuous servo deadband around 0 (us) */
 } servo_cfg_t;
 
-#define SERVO_TRIM_MAX   500  // +-: the pulse range limits it anyway
-#define PWM_FREQUENCY_HZ 50u
-#define PERIOD_US        20000
-#define ANGLE_LIMIT_DEG  360
-#define BYTE_MAX         255
-#define SPEED_MAX_X10    1000  // 100 percent in tenths
-#define SPEED_MAX_PCT    100
+/** @brief Servo scaling, PWM period and range limits. */
+#define SERVO_TRIM_MAX   500   /**< +- limit (the pulse range limits it anyway) */
+#define PWM_FREQUENCY_HZ 50u   /**< Standard 50 Hz servo frame rate */
+#define PERIOD_US        20000 /**< 20 ms PWM period in microseconds */
+#define ANGLE_LIMIT_DEG  360   /**< Maximum allowed angle limit magnitude */
+#define BYTE_MAX         255   /**< Top value in byte position mode */
+#define SPEED_MAX_X10    1000  /**< 100 percent in tenths */
+#define SPEED_MAX_PCT    100   /**< 100 percent */
 
+/** @brief Driver context of one servo: PWM claim, configuration, trim and last pulse width. */
 typedef struct {
-  uint8_t id;
-  sys_io_claim_t pwm;  // the PWM pin, its duty written with the IO ops
-  servo_cfg_t cfg;
-  int16_t trim;
-  uint16_t pulse_us;   // pulse last sent, 0 = not driven; kept over a suspend for resume
+  uint8_t id;          /**< Device ID */
+  sys_io_claim_t pwm;  /**< Claimed PWM pin driven via IO ops */
+  servo_cfg_t cfg;     /**< Static configuration */
+  int16_t trim;        /**< Active trim offset */
+  uint16_t pulse_us;   /**< Last pulse sent in us (0 = not driven; preserved across suspend for resume) */
 } servo_t;
 
+/** @brief Device context type for OP_DECLARE_* handlers. */
 #define SYS_DEVICE_CTX servo_t
 
+/**
+ * @brief Converts `pulse_us` to PWM duty and writes it to the claimed pin.
+ * @param[in] c        Driver context.
+ * @param[in] pulse_us Pulse width in microseconds.
+ * @return NULL on success, or IO write error.
+ */
 static err_h servo_duty(servo_t* c, int32_t pulse_us) {
   return SYS_IO_WRITE(c->cfg.pwm_pin, OP_PWM_DUTY, .duty = (uint32_t)pulse_us * IO_PWM_DUTY_MAX / PERIOD_US);
 }
 
-// The one place a pulse is sent: clamped to the configured range.
+/**
+ * @brief Clamps `pulse_us` to `[min_us, max_us]`, drives the pin and records `c->pulse_us`.
+ * @param[in,out] c        Driver context.
+ * @param[in]     pulse_us Requested pulse width in microseconds.
+ * @return NULL on success, or IO write error.
+ */
 static err_h servo_send(servo_t* c, int32_t pulse_us) {
   pulse_us = pulse_us < c->cfg.min_us ? c->cfg.min_us : pulse_us > c->cfg.max_us ? c->cfg.max_us : pulse_us;
   ERR_TRY(servo_duty(c, pulse_us));
@@ -87,13 +105,23 @@ static err_h servo_send(servo_t* c, int32_t pulse_us) {
   return NULL;
 }
 
+/**
+ * @brief Stops driving pulses (0 us) and clears `c->pulse_us`.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or IO write error.
+ */
 static err_h servo_stop(servo_t* c) {
   ERR_TRY(servo_duty(c, 0));
   c->pulse_us = 0;
   return NULL;
 }
 
-// Moves to a position in tenths of the unit; the caller range-checked it.
+/**
+ * @brief Converts a range-checked position in tenths of natural units into a pulse and sends it.
+ * @param[in,out] c       Driver context.
+ * @param[in]     pos_x10 Target angle (tenths of degree) or speed (tenths of percent).
+ * @return NULL on success, or IO write error.
+ */
 static err_h servo_move(servo_t* c, int32_t pos_x10) {
   const servo_cfg_t* cfg = &c->cfg;
   const int32_t span_us = (int32_t)cfg->max_us - cfg->min_us;
@@ -111,7 +139,13 @@ static err_h servo_move(servo_t* c, int32_t pos_x10) {
   return servo_send(c, pos_x10 < 0 ? stop_us - reach : stop_us + reach);
 }
 
-// TARGET's value as a position in tenths.
+/**
+ * @brief Validates and decodes an OP_TARGET argument (byte mode or natural tenths) into tenths of unit.
+ * @param[in]  c         Driver context.
+ * @param[in]  value_x10 Wire target value.
+ * @param[out] pos_x10   Decoded position in tenths.
+ * @return NULL on success, or ERR_RANGE.
+ */
 static err_h servo_decode(const servo_t* c, int16_t value_x10, int32_t* pos_x10) {
   const servo_cfg_t* cfg = &c->cfg;
   const bool angle = cfg->servo_type == SERVO_TYPE_ANGLE;
@@ -136,47 +170,66 @@ static err_h servo_decode(const servo_t* c, int16_t value_x10, int32_t* pos_x10)
 
 /* ---- Own ops ---- */
 
+/** @brief OWN_SERVO OP_HOME (write): moves the servo to default_pos (+ trim). */
 OP_DECLARE_WRITE(OWN_SERVO, OP_HOME) {
   return servo_move(c, (int32_t)c->cfg.default_pos * 10);
 }
 
+/** @brief OWN_SERVO OP_TRIM (write): updates the trim offset (applied on the next move). */
 OP_DECLARE_WRITE(OWN_SERVO, OP_TRIM) {
   ERR_CHECK_RANGE(args->trim, -SERVO_TRIM_MAX, SERVO_TRIM_MAX);
   c->trim = args->trim;
   return NULL;
 }
 
+/** @brief OWN_SERVO OP_TARGET (write): decodes and moves the servo to the requested target position. */
 OP_DECLARE_WRITE(OWN_SERVO, OP_TARGET) {
   int32_t pos_x10 = 0;
   ERR_TRY(servo_decode(c, args->value_x10, &pos_x10));
   return servo_move(c, pos_x10);
 }
 
-// 0 while suspended: no pulse goes out.
+/** @brief OWN_SERVO OP_PULSE (read): returns the last driven pulse width in us, or 0 while suspended. */
 OP_DECLARE_READ(OWN_SERVO, OP_PULSE) {
   return CMD_REPLY(OWN_SERVO, OP_PULSE, sys_device_self_suspended() ? 0 : c->pulse_us);
 }
 
+/** @brief OWN_SERVO OP_RELEASE (write): stops driving pulses so the servo goes limp. */
 OP_DECLARE_WRITE(OWN_SERVO, OP_RELEASE) {
   return servo_stop(c);
 }
 
 /* ---- Lifecycle ---- */
 
+/** @brief CONTRACT_SYS_DEVICE OP_RESET (write): clears trim and releases the servo. */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   c->trim = 0;
   return servo_stop(c);
 }
 
-// No pulse, the servo goes limp; the last pulse is kept for resume.
+/**
+ * @brief Suspends the servo by stopping PWM pulses while preserving `c->pulse_us` for resume.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or IO write error.
+ */
 static err_h suspend(servo_t* c) {
   return servo_duty(c, 0);
 }
 
+/**
+ * @brief Resumes the servo by re-sending `c->pulse_us` if it was driven before suspend.
+ * @param[in,out] c Driver context.
+ * @return NULL on success, or IO write error.
+ */
 static err_h resume(servo_t* c) {
   return c->pulse_us != 0 ? servo_send(c, c->pulse_us) : NULL;
 }
 
+/**
+ * @brief Validates the servo CREATE configuration fields and bounds.
+ * @param[in] cfg Configuration struct.
+ * @return NULL when valid, or ERR_RANGE / ERR_BAD_ARG.
+ */
 static err_h check_cfg(const servo_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->servo_type, SERVO_TYPE_ANGLE, SERVO_TYPE_CONTINUOUS);
   ERR_CHECK(cfg->byte_mode <= 1 && cfg->invert <= 1, ERR_BAD_ARG);
@@ -194,6 +247,13 @@ static err_h check_cfg(const servo_cfg_t* cfg) {
   return NULL;
 }
 
+/**
+ * @brief Creates a servo device: validates config, claims the PWM pin at 50 Hz and moves to default_pos.
+ * @param[in]  id  Device ID.
+ * @param[out] c   Driver context.
+ * @param[in]  cfg Configuration struct.
+ * @return NULL on success, or init error.
+ */
 static err_h create(uint8_t id, servo_t* c, const servo_cfg_t* cfg) {
   ERR_TRY(check_cfg(cfg));
   ERR_CHECK(sys_io_pin_valid(cfg->pwm_pin), ERR_DEV_BAD_PIN, .id = id, .pin = cfg->pwm_pin.pin);
@@ -204,6 +264,7 @@ static err_h create(uint8_t id, servo_t* c, const servo_cfg_t* cfg) {
   return servo_move(c, (int32_t)cfg->default_pos * 10);
 }
 
+/** @brief Operations supported by SERVO: lifecycle reset and OWN_SERVO motion/pulse ops. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY_W(OWN_SERVO, OP_HOME),   OP_ENTRY_W(OWN_SERVO, OP_TRIM),     OP_ENTRY_W(OWN_SERVO, OP_TARGET),

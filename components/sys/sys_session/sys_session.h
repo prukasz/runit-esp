@@ -1,3 +1,15 @@
+/**
+ * @file sys_session.h
+ * @brief Sessions (sys_session.md): a session is the peer of a framed provider, a board or a client, known by its
+ * hello. It is ports of the data matrix: its port, linked both ways with its provider, and a sub-port per module
+ * it shows (MODULE_ID_ROUTER: the commands; a stream's module). A frame from the line goes out of the sub-port of
+ * its module (a REQUEST or an ANSWER: MODULE_ID_ROUTER, a PUSH: its key); what a sub-port takes goes onto the line
+ * with this board's id as src when it has none and, on a PUSH, its seq. Its own are the hello, the ping,
+ * NO_SESSION and the dead-man. No task, no queue: the sender's task and the board timers' task.
+ * @usage ERR_TRY(sys_session_attach(provider, 0, 0, (const uint8_t[]){MODULE_ID_ROUTER}, 1));
+ *        ERR_TRY(sys_session_port(peer, MODULE_ID_ROUTER, &port));
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -9,25 +21,14 @@
 #include "router_queue.h"
 #include "sys_session_errors.h"
 
-/**
- * @file sys_session.h
- * @brief Sessions (SYS_SESSION.MD): a session is the peer of a framed provider, a board or a client, known by its
- * hello. It is ports of the data matrix: its port, linked both ways with its provider, and a sub-port per module it
- * shows (MODULE_ID_ROUTER: the commands; a stream's module). A frame from the line goes out of the sub-port of its
- * module (a REQUEST or an ANSWER: MODULE_ID_ROUTER, a PUSH: its key); what a sub-port takes goes onto the line with
- * this board's id as src when it has none and, on a PUSH, its seq. Its own are the hello, the ping, NO_SESSION and the
- * dead-man. No task, no queue: the sender's task and the board timers' task.
- * @usage ERR_TRY(sys_session_attach(provider, 0, 0, (const uint8_t[]){MODULE_ID_ROUTER}, 1));
- *        ERR_TRY(sys_session_port(peer, MODULE_ID_ROUTER, &port));
- */
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* ----------------------------------------------------------------------------
  * Wire format, the one place it is assigned (never renumber): the control ops (published to the app by
- * templates/generate_enums.py), HELLO's body. The header of every frame, its type byte, kinds and sources are cmd.h's.
+ * tools/descriptors/generate_enums.py), HELLO's body. The header of every frame, its type byte, kinds and sources
+ * are cmd.h's.
  *
  *   control  [hdr CONTROL, src, MODULE_ID_SESSION, 0][op][data]   HELLO: sys_session_hello_t
  * ------------------------------------------------------------------------- */
@@ -55,30 +56,38 @@ _Static_assert(sizeof(sys_session_hello_t) == 8, "hello");
 /** @brief A session's port: its own (`module` 0, linked with its provider) or its sub-port of `module`. */
 #define SYS_SESSION_PORT(provider, module) DATA_MATRIX_PORT(DATA_MATRIX_PORT_SESSION | (provider), (module))
 
-/* The dead-man's time of a session: the silence that ends it, and a third of it the keepalive. */
+/** @brief The shortest dead-man time of a session, ms: the silence that ends it; a third of it is the keepalive. */
 #define SYS_SESSION_DEADMAN_MIN_MS 150u
+/** @brief The longest dead-man time of a session, ms (see SYS_SESSION_DEADMAN_MIN_MS). */
 #define SYS_SESSION_DEADMAN_MAX_MS 60000u
 
-/** ATTACH's flag: the end of the session is a safety event (sys_system enters the safe state); else it only ends. */
+/**
+ * @brief ATTACH's flags: SYS_SESSION_SAFETY (the end of the session is a safety event: sys_system enters the
+ * safe state; else it only ends), SYS_SESSION_SLAVE and SYS_SESSION_MASTER (the peer is a board).
+ */
 //#ref-defines session_flag @alias Session flags @prefix SYS_SESSION_
 #define SYS_SESSION_SAFETY (1u << 0)  //@alias Safety @description The end of the session enters the safe state
 #define SYS_SESSION_SLAVE  (1u << 1)  //@alias Slave @description The peer is a board below this one: its sub-ports are the board's and linked as a slave's
 #define SYS_SESSION_MASTER (1u << 2)  //@alias Master @description The peer is the board above this one: its sub-ports are the board's and linked as a master's
 
-/** A sub-port of a board's session and its links: SYS_SESSION_IN, the sub-port to its module's port (what the peer
- *  sends); SYS_SESSION_OUT, the module's port to the sub-port (what the peer hears). */
+/**
+ * @brief The links of a board's sub-port: SYS_SESSION_IN, the sub-port to its module's port (what the peer
+ * sends); SYS_SESSION_OUT, the module's port to the sub-port (what the peer hears).
+ */
 #define SYS_SESSION_IN  (1u << 0)
+/** @brief See SYS_SESSION_IN. */
 #define SYS_SESSION_OUT (1u << 1)
 
+/** @brief A row of a board's sub-ports: the module and the links (sys_session_set_boards). */
 typedef struct {
   uint8_t module;  /**< The module of the sub-port (MODULE_ID_*) */
   uint8_t ways;    /**< SYS_SESSION_IN, SYS_SESSION_OUT or both */
 } sys_session_sub_t;
 
 /**
- * @brief The sub-ports a session of a board gets, and their links, as the board says: for a slave (SYS_SESSION_SLAVE)
- * and for a master (SYS_SESSION_MASTER). Called once, before any such session is attached; the rows are kept, not
- * copied.
+ * @brief The sub-ports a session of a board gets, and their links, as the board says: for a slave
+ * (SYS_SESSION_SLAVE) and for a master (SYS_SESSION_MASTER). Called once, before any such session is attached;
+ * the rows are kept, not copied.
  * @param[in] slave    Rows of a slave's session, at most CONFIG_SYS_SESSION_PORTS.
  * @param[in] slave_n  How many.
  * @param[in] master   Rows of a master's session.
@@ -93,9 +102,9 @@ MUST_USE err_h sys_session_set_boards(const sys_session_sub_t* slave, uint32_t s
  * ------------------------------------------------------------------------- */
 
 /**
- * @brief Makes a provider's peer a session: registers its port and its sub-ports and links its port with the provider
- * both ways; when the provider is up, sends the hello. Until the peer's hello comes, only control frames pass. The
- * same again is done (a stored record run at every start).
+ * @brief Makes a provider's peer a session: registers its port and its sub-ports and links its port with the
+ * provider both ways; when the provider is up, sends the hello. Until the peer's hello comes, only control frames
+ * pass. Attaching the same way again does nothing, so a stored record can run at every start.
  * @param[in] provider   A framed provider (SYS_DATA_PROVIDER_STATE_FRAMED), id below 0x80.
  * @param[in] deadman_ms 0: no dead-man, the session never ends by silence; else its time,
  *                       SYS_SESSION_DEADMAN_MIN_MS..SYS_SESSION_DEADMAN_MAX_MS, and the keepalive a third of it.
@@ -131,6 +140,12 @@ MUST_USE err_h sys_session_port(uint8_t peer, uint8_t module, data_matrix_port_i
 /**
  * @brief A call of this board to `peer`: router_request to its session's command sub-port (sys_session_port of
  * MODULE_ID_ROUTER). Never blocks.
+ * @param[in] peer    A peer's id
+ * @param[in] req     The command
+ * @param[in] flags   ROUTER_FLAG_*
+ * @param[in] timeout_ms How long the call waits for its answer
+ * @param[in] cb      Called with the answer
+ * @param[in] ctx     Passed to `cb`
  * @return NULL when sent (the answer comes to `cb`); ERR_SESSION_NO_ROUTE{dst}, or router_request's error.
  */
 MUST_USE err_h sys_session_request(uint8_t peer, cmd_in_t req, uint8_t flags, uint32_t timeout_ms, router_done_f cb,
@@ -138,6 +153,13 @@ MUST_USE err_h sys_session_request(uint8_t peer, cmd_in_t req, uint8_t flags, ui
 
 /**
  * @brief sys_session_request that waits for the answer: router_request_wait to `peer`'s command sub-port.
+ * @param[in] peer       A peer's id
+ * @param[in] req        The command
+ * @param[in] flags      ROUTER_FLAG_*
+ * @param[in] timeout_ms How long to wait for the answer
+ * @param[out] buf       Receives the answer
+ * @param[in] cap        The size of `buf`
+ * @param[out] len       The answer's bytes
  * @return NULL with the answer in `buf` (`*len`); ERR_SESSION_NO_ROUTE{dst}, or router_request_wait's error.
  */
 MUST_USE err_h sys_session_request_wait(uint8_t peer, cmd_in_t req, uint8_t flags, uint32_t timeout_ms, void* buf,
@@ -168,7 +190,11 @@ bool sys_session_wired(uint8_t board);
  */
 MUST_USE err_h sys_session_deadman_set(uint8_t peer, uint32_t ms, bool safety);
 
-/** @brief The dead-man's time of the open session with `peer` in ms; 0: off, or no such session. */
+/**
+ * @brief The dead-man's time of the open session with `peer` in ms; 0: off, or no such session.
+ * @param[in] peer A peer's id
+ * @return The time in ms
+ */
 uint32_t sys_session_deadman_get(uint8_t peer);
 
 /**
@@ -189,7 +215,12 @@ MUST_USE err_h sys_session_leave(uint8_t peer);
  */
 MUST_USE err_h sys_session_broadcast_except(cmd_in_t req, uint8_t flags, uint8_t except);
 
-/** @brief Sends a command on every open board session (sys_session_broadcast_except with CMD_SRC_NONE). */
+/**
+ * @brief Sends a command on every open board session (sys_session_broadcast_except with CMD_SRC_NONE).
+ * @param[in] req   The command, as sys_session_broadcast_except takes it
+ * @param[in] flags ROUTER_FLAG_URGENT, or 0
+ * @return NULL; ERR_BAD_ARG.
+ */
 MUST_USE err_h sys_session_broadcast(cmd_in_t req, uint8_t flags);
 
 #ifdef __cplusplus

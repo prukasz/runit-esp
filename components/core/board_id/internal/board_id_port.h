@@ -1,7 +1,10 @@
-#pragma once
+/**
+ * @file board_id_port.h
+ * @brief What the board's identity takes from this chip (esp/board_id_esp.c), once at board_id_init. Not on the public
+ * include path.
+ */
 
-/* What the board's identity takes from this chip (esp/board_id_esp.c), once at board_id_init. Not on the public include
-   path. */
+#pragma once
 
 #include <stdint.h>
 

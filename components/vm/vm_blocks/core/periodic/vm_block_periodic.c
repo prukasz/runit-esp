@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_periodic.c
+ * @brief The PERIODIC block (VM_BLK_PERIODIC): emits a one-pass ENO pulse every PERIOD while enabled.
+ */
 #include "vm_blocks.h"
 #include "vm_time_unit.h"
 #include "vm_exec.h"
@@ -25,28 +29,37 @@
  *    `time_base` units. A PERIOD of 0 from the pin pauses ticking.
  */
 
-#define VM_PERIODIC_F_ARMED   (1u << 0)    // Running: next_ms is valid
-#define VM_PERIODIC_F_OVERRUN (1u << 1)  // Current overrun episode already reported
+/** @brief Option and runtime flags for vm_block_periodic_data_t::flags. */
+#define VM_PERIODIC_F_ARMED   (1u << 0)  /**< Running: next_ms is valid */
+#define VM_PERIODIC_F_OVERRUN (1u << 1)  /**< Current overrun episode already reported */
 
+/** @brief The state of a PERIODIC block: configured period, time unit, flags and next tick deadline. */
 typedef struct __attribute__((aligned(8))) {
-  uint32_t period;
-  uint8_t time_base;  // Unit of the period
-  uint8_t flags;
-  uint16_t _pad;
-  uint64_t next_ms;
+  uint32_t period;    /**< Constant period used while PERIOD pin is unwired */
+  uint8_t time_base;  /**< Unit of the period (vm_timer_unit_e) */
+  uint8_t flags;      /**< VM_PERIODIC_F_* runtime state flags */
+  uint16_t _pad;      /**< Padding to 8-byte alignment */
+  uint64_t next_ms;   /**< Program-time deadline (ms) for the next tick */
 } vm_block_periodic_data_t;
 
 _Static_assert(sizeof(vm_block_periodic_data_t) == 16, "vm_block_periodic_data_t must be 16 bytes");
 _Static_assert(offsetof(vm_block_periodic_data_t, time_base) == 4, "time_base must be at offset 4");
 _Static_assert(offsetof(vm_block_periodic_data_t, next_ms) == 8, "next_ms must be at offset 8");
+/** @brief Byte size of PERIODIC's custom state. */
 #define VM_PERIODIC_CUSTOM_LEN sizeof(vm_block_periodic_data_t)
 
+/** @brief The inputs of the PERIODIC block. */
 typedef enum vm_in_periodic_e {
-  VM_IN_PERIODIC_PERIOD = 0,  // Time between pulses, in the chosen time unit; 0 pauses.
+  VM_IN_PERIODIC_PERIOD = 0,  /**< Time between pulses, in the chosen time unit; 0 pauses */
 } vm_in_periodic_e;
 
 #include <string.h>
 
+/**
+ * @brief Load-time check: time_base is valid and a non-zero period constant is given when PERIOD is unwired.
+ * @param[in] b The block.
+ * @return true when the state is valid.
+ */
 static bool vm_verify_periodic(vm_block_h b) {
   vm_block_periodic_data_t d;
   memcpy(&d, vm_block_get_custom_data(b), sizeof(d));
@@ -56,7 +69,14 @@ static bool vm_verify_periodic(vm_block_h b) {
   return true;
 }
 
-/* Pure state transition: true when this pass ticks; *missed = ticks dropped. */
+/**
+ * @brief Pure state transition: advances the periodic deadline and reports any missed ticks.
+ * @param[in,out] d         Periodic state.
+ * @param[in]     period_ms Period in milliseconds (> 0).
+ * @param[in]     now       Current program time (ms).
+ * @param[out]    missed    Number of ticks skipped since the previous deadline.
+ * @return true when this pass ticks.
+ */
 static bool vm_periodic_step(vm_block_periodic_data_t* d, uint64_t period_ms, uint64_t now, uint32_t* missed) {
   *missed = 0;
   if (!(d->flags & VM_PERIODIC_F_ARMED)) {
@@ -75,7 +95,10 @@ static bool vm_periodic_step(vm_block_periodic_data_t* d, uint64_t period_ms, ui
   return true;
 }
 
-/* Enable-driven. ENO is the tick: on for one pass on a tick, off otherwise. */
+/**
+ * @brief The PERIODIC run function: enable-driven; sets ENO for one pass on each tick and reports overruns.
+ * @param[in] b The block.
+ */
 static void vm_blk_periodic(vm_block_h b) {
   vm_block_periodic_data_t state;
   memcpy(&state, vm_block_get_custom_data(b), sizeof(state));

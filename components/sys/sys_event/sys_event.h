@@ -1,24 +1,10 @@
-#pragma once
-
-#include <stdbool.h>
-#include <stdint.h>
-
-#include "errors.h"
-#include "kconfig/sys_event.h"
-#include "sys_event_errors.h"
-#include "sys_event_modules.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
- * @brief Events: one publisher, any number of listeners (SYS_EVENT.MD). The layer below the device registry: it knows
+ * @file sys_event.h
+ * @brief Events: one publisher, any number of listeners (sys_event.md). The layer below the device registry: it knows
  * no device, only numbers (a tag, a source, a channel) and C functions.
  *
- * An event is a tag (what happened, declared like an error: SYS_EVENT.MD "Events tables"), a source and a channel (who
- * and where: a device and its pin, a screen and its object, ... whatever the module defines), the time, the flags and
- * the tag's payload.
+ * An event is a tag (what happened, declared like an error), a source and a channel (who and where: a device and its
+ * pin, a screen and its object, ... whatever the module defines), the time, the flags and the tag's payload.
  * A source publishes what happened and doesn't know who listens. Listeners live in one static table and are matched by
  * source / tag / channel, each exact or "any".
  *
@@ -36,10 +22,23 @@ extern "C" {
  * takes them with the filter SYS_EVENT_ANY_NOTIFY, without being told which; it subscribes with SYS_EVENT_RUN_FIRST, so
  * it runs before every other listener (an action stopping the board can't hide its cause).
  *
- * There is no loop guard: a listener that republishes (a device on its INT pin)
- * subscribes to one exact source and channel, and that pin's device exists
- * before it (sys_device_use), so a chain of republishes is finite and can't close into a cycle.
+ * There is no loop guard: a listener that republishes (a device on its INT pin) subscribes to one exact source and
+ * channel, and that pin's device exists before it (sys_device_use), so a chain of republishes is finite and can't close
+ * into a cycle.
  */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "errors.h"
+#include "kconfig/sys_event.h"
+#include "sys_event_errors.h"
+#include "sys_event_modules.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* ----------------------------------------------------------------------------
  * The event
@@ -49,33 +48,45 @@ extern "C" {
  * module (its MODULE_ID_<NAME>, module_id.h) or a device type's own events (SYS_EVENT_MODULE_TYPE(type ID)); module
  * 0xFFFF is the filters' (sys_event_modules.h). The code is 1..0xFFFE (0 is not used, so tag 0 is "no event"; 0xFFFF
  * is SYS_EVENT_ANY_CODE). An events table gives the module once for all its rows (SYS_EVENTS_DECLARE). */
+/** @brief Builds a tag from its module and its code. */
 #define EVT_TAG(module, code) ((uint32_t)((((uint32_t)(module)) << 16) | ((uint32_t)(code) & 0xFFFFu)))
+/** @brief The module of a tag. */
 #define EVT_MODULE(tag)       ((uint16_t)((tag) >> 16))
+/** @brief The code of a tag. */
 #define EVT_CODE(tag)         ((uint16_t)((tag) & 0xFFFFu))
 
 /* The lanes (SYS_EVENT.MD "Lanes"): each a ring buffer and a task of its own (CONFIG_SYS_EVENT_<LANE>_QUEUE_BYTES,
  * _TASK_PRIO, _TASK_STACK), so the deferred events and the queued listeners of one lane never wait behind another's.
  * An events table picks its lane (SYS_EVENTS_DECLARE), a queued listener runs in one (SYS_EVENT_RUN_QUEUED_<LANE>).
  * A lane is a row here and its three options in the Kconfig. */
+/** @brief The lanes, one row X(NAME) each: the lanes of the event bus, see the comment above. */
 #define SYS_EVENT_LANES(X) \
   X(SYS)                   \
   X(DEVICE)
 
+/** @brief Internal: one enum member SYS_EVENT_LANE_<NAME> per lane. */
 #define SYS_EVENT__LANE_ENUM(L) SYS_EVENT_LANE_##L,
+/** @brief A lane of the event bus (SYS_EVENT_LANE_<NAME>); SYS_EVENT_LANE_COUNT is the number of lanes. */
 typedef enum { SYS_EVENT_LANES(SYS_EVENT__LANE_ENUM) SYS_EVENT_LANE_COUNT } sys_event_lane_e;
 
 /* Flags of a publish (sys_event_publish). The event's own ones (SYS_EVENT_FLAGS_EVENT) come from its events table and
  * travel in sys_event_t.flags; the others say only how this publish is delivered and are never in an event. */
+/** @brief Event flag: the event matters to the user (what the app gets). Set in the events table. */
 #define SYS_EVENT_NOTIFY          0x0001u  // event: it matters to the user (what the app gets); from the events table
+/** @brief Event flag bits holding the event's lane (SYS_EVENT_FLAG_LANE). Set in the events table. */
 #define SYS_EVENT_FLAGS_LANE      0x00F0u  // event: its lane (SYS_EVENT_FLAG_LANE); from the events table
+/** @brief Publish flag: all of the publish runs in the lane's task. Never stored in an event. */
 #define SYS_EVENT_DEFER           0x8000u  // publish: all of it in the lane's task; never in an event
+/** @brief The bits of a publish's flags that go into the event. */
 #define SYS_EVENT_FLAGS_EVENT     0x00FFu  // the bits of a publish's flags that go into the event
+/** @brief The event flag bits holding `lane` (a sys_event_lane_e). */
 #define SYS_EVENT_FLAG_LANE(lane) ((uint16_t)((lane) << 4))
+/** @brief The lane (a sys_event_lane_e) of a flags word. */
 #define SYS_EVENT_LANE_OF(flags)  ((uint32_t)(((flags) & SYS_EVENT_FLAGS_LANE) >> 4))
 
 _Static_assert(SYS_EVENT_LANE_COUNT <= 16, "a lane is 4 bits of the flags");
 
-/* "Any" values of a key used as a filter (the app follows events with them: SYS_EVENT_STREAM.MD "Follow"). */
+/** @brief "Any" values of a key used as a filter: the app follows events with them. */
 //#ref-defines event_any @alias Event filter any @prefix SYS_EVENT_ANY_ @duplicates
 #define SYS_EVENT_ANY_SOURCE  0xFFFFu      //@alias Any source @description Any source
 #define SYS_EVENT_ANY_CHANNEL 0xFFFFu      //@alias Any channel @description Any channel
@@ -83,11 +94,11 @@ _Static_assert(SYS_EVENT_LANE_COUNT <= 16, "a lane is 4 bits of the flags");
 #define SYS_EVENT_ANY_TAG     0xFFFFFFFFu  //@alias Any event @description Any event
 #define SYS_EVENT_ANY_NOTIFY  0xFFFF0000u  //@alias Any notify @description Any event with SYS_EVENT_NOTIFY in its flags (module 0xFFFF, code 0)
 
-/* The most bytes of a tag's payload. */
+/** @brief The most bytes of a tag's payload (CONFIG_SYS_EVENT_DATA_MAX). */
 #define SYS_EVENT_DATA_MAX CONFIG_SYS_EVENT_DATA_MAX
 
-/** @brief What happened, who and where: an event's key. As a filter (a subscription, the VM's ON_EVENT block, as
- * commands and descriptors carry it) each field is exact or "any". */
+/** @brief What happened, who and where: an event's key. As a filter (a subscription, or code that matches events) each
+ * field is exact or "any". */
 typedef struct __attribute__((packed)) {
   uint32_t tag;      /**< EVT_TAG(module, code); filter: or EVT_TAG(module, SYS_EVENT_ANY_CODE), SYS_EVENT_ANY_TAG,
                           SYS_EVENT_ANY_NOTIFY */
@@ -105,7 +116,8 @@ _Static_assert(sizeof(sys_event_key_t) == 8, "event key");
 typedef struct __attribute__((packed)) {
   sys_event_key_t key;  /**< What, who, where */
   uint64_t t_ms;        /**< Set by sys_event_publish: the board's clock in ms, the stamp of an error record
-                             (board_time_now_ms: UTC once a client set it, else the time since the start) */
+                             (board_time_now_ms: UTC once a client set it, else the time since the start); an ISR's
+                             is turned into the clock by the lane's task */
   uint16_t flags;       /**< SYS_EVENT_NOTIFY and the lane (SYS_EVENT_FLAG_LANE): the events table's */
   uint16_t len;         /**< Payload bytes after the header, at most SYS_EVENT_DATA_MAX */
   uint8_t data[];       /**< The payload */
@@ -115,8 +127,8 @@ _Static_assert(sizeof(sys_event_t) == 20, "event header");
 _Static_assert(SYS_EVENT_DATA_MAX <= 0xFFFF, "an event's len is u16");
 
 /**
- * @brief Whether an event passes a filter: the rule of a subscription, for code that filters events itself (the VM's
- * ON_EVENT block). Any context, an ISR too.
+ * @brief Whether an event passes a filter: the rule of a subscription, for code that filters events itself. Any
+ * context, an ISR too.
  * @param[in] filter A key, each field exact or "any".
  * @param[in] e      The event.
  * @return true when it passes.
@@ -144,15 +156,17 @@ bool sys_event_match(const sys_event_key_t* filter, const sys_event_t* e);
  * SYS_EVENT_PUBLISH takes the tag, the flags and the payload size from the table.
  * ------------------------------------------------------------------------- */
 
+/** @brief Internal: the enum member P_EV_<NAME> (its tag) and P_EV_<NAME>_FLAGS, for SYS_EVENTS_DECLARE. */
 #define SYS_EVENT__ENUM(P, name, code, flags, ...) \
   P##_EV_##name = EVT_TAG(P##_EV_MODULE, code), P##_EV_##name##_FLAGS = (flags) | SYS_EVENT_FLAG_LANE(P##_EV_LANE),
+/** @brief Internal: the payload type evt_data_P_EV_<NAME>_t of a row, with its static checks. */
 #define SYS_EVENT__TYPE(P, name, code, flags, ...)                                                             \
   typedef struct __attribute__((packed)) __VA_ARGS__ evt_data_##P##_EV_##name##_t;                            \
   _Static_assert(sizeof(evt_data_##P##_EV_##name##_t) <= SYS_EVENT_DATA_MAX, #P "_EV_" #name ": payload too big"); \
   _Static_assert((code) >= 1u && (code) <= 0xFFFEu, #P "_EV_" #name ": the code is not 1..0xFFFE");           \
   _Static_assert(((flags) & ~SYS_EVENT_NOTIFY) == 0u, #P "_EV_" #name ": a row's flag is NOTIFY only");
 
-/* The table P_EVENTS under module `module`, in lane `lane` (SYS_EVENTS_DECLARE, SYS_DEVICE_OWN_EVENTS). */
+/** @brief Internal: the table P_EVENTS under module `module`, in lane `lane` (SYS_EVENTS_DECLARE, SYS_DEVICE_OWN_EVENTS). */
 #define SYS_EVENT__TABLE(P, module, lane)                                                                 \
   _Static_assert((module) >= 0x0001u && (module) <= 0xFFFEu, #P ": an event's module is 0x0001..0xFFFE"); \
   enum { P##_EV_MODULE = (module), P##_EV_LANE = SYS_EVENT_LANE_##lane };                                 \
@@ -178,6 +192,7 @@ bool sys_event_match(const sys_event_key_t* filter, const sys_event_t* e);
  */
 typedef err_h (*sys_event_handler_f)(const sys_event_t* event, void* ctx);
 
+/** @brief Internal: one enum member SYS_EVENT_RUN_QUEUED_<LANE> per lane. */
 #define SYS_EVENT__RUN_QUEUED(L) SYS_EVENT_RUN_QUEUED_##L,
 
 /**
@@ -200,7 +215,7 @@ typedef enum {
   SYS_EVENT_LANES(SYS_EVENT__RUN_QUEUED)
 } sys_event_run_e;
 
-/* SYS_EVENT_RUN_QUEUED_<LANE> of lane `lane` (a sys_event_lane_e): for a filter subscribed in a loop over the lanes. */
+/** @brief SYS_EVENT_RUN_QUEUED_<LANE> of lane `lane` (a sys_event_lane_e): for a filter subscribed in a loop over the lanes. */
 #define SYS_EVENT_RUN_QUEUED_IN(lane) ((sys_event_run_e)((uint32_t)SYS_EVENT_RUN_FIRST + 1u + (uint32_t)(lane)))
 
 /**
@@ -234,15 +249,16 @@ MUST_USE err_h sys_event_unsubscribe(uint16_t handle);
  * the lane's task: for a task an op may wait for (the ESP32-S3 GPIO's ADC task, sys_device_remote's link, the screen's task),
  * where an inline listener could need a lock that op holds. From an ISR it is always deferred (the clock is read there
  * by the lane's task, at the moment of the ISR); a drop there is counted and reported by that task. Use
- * SYS_EVENT_PUBLISH / SYS_EVENT_PUBLISH_DEFER; a module that passes on an event it did not declare (sys_device_remote) calls
- * this with the event's flags, its lane with them.
+ * SYS_EVENT_PUBLISH / SYS_EVENT_PUBLISH_DEFER; a module that passes on an event it did not declare (sys_device_remote)
+ * calls this with the event's flags, which carry its lane.
+ *
+ * While the task holds its events (sys_event_hold) a publish without SYS_EVENT_DEFER is kept in the hold and delivered
+ * by sys_event_release(); one that does not fit there is deferred to the lane's task.
  * @param[in] key   What, who and where
  * @param[in] flags The event's flags (SYS_EVENT_NOTIFY and the lane, from its table) and how to deliver it
  *                  (SYS_EVENT_DEFER)
  * @param[in] data  The payload, NULL when `len` is 0
  * @param[in] len   Payload bytes, at most SYS_EVENT_DATA_MAX
- * While the task holds its events (sys_event_hold) a publish without SYS_EVENT_DEFER is kept in the hold and delivered
- * by sys_event_release(); one that does not fit there is deferred to the lane's task.
  * @return ERR_BAD_ARG for a payload that is too long or an unknown lane, ERR_EVENT_QUEUE_FULL when the queued
  *         copy didn't fit its lane.
  *         Listener failures are reported, not returned.
@@ -263,7 +279,7 @@ typedef struct {
  * nothing, so the events go out when the outermost one is released. Not from an ISR.
  * @param[out] hold The hold, on the caller's stack
  * @param[in]  buf  Room for the held events, at a 4 B boundary; valid until the release
- * @param[in]  cap  Its size in bytes: an event takes 4 B, its 20 B header and its payload, padded to 4 B
+ * @param[in]  cap  Its size in bytes: an event takes 4 B for its size, then its 20 B header and payload, padded to 4 B
  * @usage uint32_t buf[64]; sys_event_hold_t hold;
  *        sys_event_hold(&hold, buf, sizeof(buf));
  *        ...  // lock, publish, unlock
@@ -279,6 +295,7 @@ void sys_event_hold(sys_event_hold_t* hold, void* buf, uint32_t cap);
  */
 void sys_event_release(sys_event_hold_t* hold);
 
+/** @brief Internal: the body of SYS_EVENT_PUBLISH and SYS_EVENT_PUBLISH_DEFER (`defer` is the extra flags). */
 #define SYS_EVENT__PUBLISH(NAME, defer, src, ch, ...)                                                      \
   ({                                                                                                        \
     const evt_data_##NAME##_t _evt_data_ = {__VA_ARGS__};                                                   \

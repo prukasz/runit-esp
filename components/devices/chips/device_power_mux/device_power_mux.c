@@ -1,8 +1,9 @@
-/*
- * Power mux: two switched sources into one load (the LM73100 ideal diodes that feed an H-bridge), each switched by an
- * enable pin of another device. The whole device is this file: nothing includes it, the rest of the firmware reaches
- * it by its ID and the POWER_SUPPLY contract (SUPPLY). Break before make: the source that is on goes off, the switch
- * delay passes, then the new one goes on, so the two are never on together.
+/**
+ * @file device_power_mux.c
+ * @brief Power mux: two switched sources into one load (the LM73100 ideal diodes that feed an H-bridge), each switched
+ * by an enable pin of another device. The whole device is this file: nothing includes it, the rest of the firmware
+ * reaches it by its ID and the POWER_SUPPLY contract (SUPPLY). Break before make: the source that is on goes off, the
+ * switch delay passes, then the new one goes on, so the two are never on together.
  */
 #include "sys_device_driver.h"
 #include "sys_io_driver.h"
@@ -22,6 +23,7 @@ typedef struct __attribute__((packed)) {
   uint8_t switch_delay_ms;  /**< Break-before-make delay in ms */
 } power_mux_cfg_t;
 
+/** @brief Driver context of the mux: its enable claims, the source on now, and the source chosen. */
 typedef struct {
   uint8_t id;
   sys_io_claim_t en[2];  // source A, source B: locked outputs
@@ -33,7 +35,11 @@ typedef struct {
 
 #define SYS_DEVICE_CTX mux_t
 
-// Both sources off, every pin written even if one fails.
+/**
+ * @brief Turns both sources off (both enable pins to the inactive level). Every pin is written, even if one fails.
+ * @param c Driver context
+ * @return The first error, or NULL
+ */
 static err_h mux_off(mux_t* c) {
   err_h err = NULL;
   ERR_KEEP_FIRST(err, sys_io_claim_drive(&c->en[0], !c->active_high));
@@ -42,8 +48,13 @@ static err_h mux_off(mux_t* c) {
   return err;
 }
 
-/* Break before make; a failure leaves both off. The delay is the hardware's own switching time, at most
- * POWER_MUX_MAX_SWITCH_DELAY_MS: a bounded wait inside an op. */
+/**
+ * @brief Switches to target, break before make; a failure leaves both off. When a source was on, it waits the
+ * configured switch delay (at most POWER_MUX_MAX_SWITCH_DELAY_MS) between the two: a bounded wait inside an op.
+ * @param c      Driver context
+ * @param target SYS_POWER_SUPPLY_OFF, SYS_POWER_SUPPLY_A or SYS_POWER_SUPPLY_B
+ * @return NULL on success, else the pin error
+ */
 static err_h mux_apply(mux_t* c, uint8_t target) {
   if (c->source == target) {
     return NULL;
@@ -66,7 +77,11 @@ static err_h mux_apply(mux_t* c, uint8_t target) {
 }
 
 /*******************************************************************************
- * CONTRACT_SUPPLY : OP_SOURCE (write / read)
+ * @brief CONTRACT_SUPPLY OP_SOURCE write: chooses the source (OFF, A or B), remembers it for RESUME, and applies it.
+ * @param c    Driver context
+ * @param args New source (sys_power_supply_source_e)
+ * @param[out] out Unused
+ * @return NULL on success, else ERR_RANGE for a source out of range, or a pin error
  ******************************************************************************/
 OP_DECLARE_WRITE(CONTRACT_SUPPLY, OP_SOURCE) {
   ERR_CHECK_RANGE(args->source, SYS_POWER_SUPPLY_OFF, SYS_POWER_SUPPLY_B);
@@ -74,28 +89,55 @@ OP_DECLARE_WRITE(CONTRACT_SUPPLY, OP_SOURCE) {
   return mux_apply(c, c->wanted);
 }
 
+/**
+ * @brief CONTRACT_SUPPLY OP_SOURCE read: the source on now.
+ * @param c    Driver context
+ * @param args Unused
+ * @param[out] out Reply: source
+ * @return The reply from CMD_REPLY
+ */
 OP_DECLARE_READ(CONTRACT_SUPPLY, OP_SOURCE) {
   return CMD_REPLY(CONTRACT_SUPPLY, OP_SOURCE, .source = c->source);
 }
 
 /*******************************************************************************
- * CONTRACT_SYS_DEVICE : OP_RESET (write)
- * Both sources off, nothing chosen.
+ * @brief CONTRACT_SYS_DEVICE OP_RESET write: both sources off, nothing chosen.
+ * @param c    Driver context
+ * @param args Unused
+ * @param[out] out Unused
+ * @return NULL on success, else the first pin error
  ******************************************************************************/
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   c->wanted = SYS_POWER_SUPPLY_OFF;
   return mux_off(c);
 }
 
-// Both off; the chosen source is kept for resume.
+/**
+ * @brief Suspends: both sources off; the chosen source is kept for resume.
+ * @param c Driver context
+ * @return The first pin error, or NULL
+ */
 static err_h suspend(mux_t* c) {
   return mux_off(c);
 }
 
+/**
+ * @brief Resumes: applies the chosen source again.
+ * @param c Driver context
+ * @return NULL on success, else a pin error
+ */
 static err_h resume(mux_t* c) {
   return mux_apply(c, c->wanted);
 }
 
+/**
+ * @brief Creates the mux: checks the config (active level, switch delay, two distinct valid pins), then claims both
+ * enable pins as outputs at the inactive level.
+ * @param id  Device ID
+ * @param c   Driver context
+ * @param cfg Config: enable pins, active level, switch delay in ms
+ * @return NULL on success, else ERR_BAD_ARG, ERR_RANGE, ERR_DEV_BAD_PIN, or a pin error
+ */
 static err_h create(uint8_t id, mux_t* c, const power_mux_cfg_t* cfg) {
   ERR_CHECK(cfg->active_level <= 1, ERR_BAD_ARG);
   ERR_CHECK_RANGE(cfg->switch_delay_ms, POWER_MUX_MIN_SWITCH_DELAY_MS, POWER_MUX_MAX_SWITCH_DELAY_MS);
@@ -114,6 +156,7 @@ static err_h create(uint8_t id, mux_t* c, const power_mux_cfg_t* cfg) {
   return NULL;
 }
 
+/** @brief Op table: the device's reset and the SUPPLY source ops. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),
     OP_ENTRY(CONTRACT_SUPPLY, OP_SOURCE),

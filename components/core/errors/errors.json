@@ -1589,7 +1589,7 @@
               "enum_ref": "sys_io_mode_e"
             }
           ],
-          "description": "SET_MODE of a configured pin; mode = the current one",
+          "description": "OP_MODE of a configured pin; mode = the current one",
           "message": "{pin} of {id} is already set up as {mode}",
           "hint": "Reset the pin first, or keep its mode: a pin is set up once."
         },
@@ -1616,7 +1616,7 @@
               "of": "id"
             }
           ],
-          "description": "the op needs SET_MODE first",
+          "description": "the op needs OP_MODE first",
           "message": "{pin} of {id} is not set up yet",
           "hint": "Set the pin's mode first (Devices: the pin's Mode, or Set mode), then use it."
         },
@@ -7114,7 +7114,7 @@
               "size": 1
             }
           ],
-          "description": "every template slot is taken",
+          "description": "every template is taken",
           "message": "No room for a text template on screen object {widget_id}: {max} templates are used already",
           "hint": "Use fewer formatted text labels."
         }
@@ -7386,7 +7386,7 @@
           "severity": 3,
           "size": 0,
           "fields": [],
-          "description": "failed to create FreeRTOS mutex or ringbuffer",
+          "description": "failed to create a FreeRTOS mutex, ringbuffer or task",
           "message": "Failed to allocate memory for MQTT mutex or ringbuffer",
           "hint": "Check FreeRTOS heap availability."
         },
@@ -7462,7 +7462,7 @@
               "size": 4
             }
           ],
-          "description": "packet in skipped",
+          "description": "a packet longer than the RX buffer: reported, then skipped",
           "message": "MQTT packet received of {len} bytes, longer than the most of {max_len}: skipped",
           "hint": "Publish shorter messages on the topics the board hears."
         }

@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render_interface.h
  * @brief What the render needs of the engine that draws (sys_render_driver_t): the module knows
  *        the engine only through this table, so it can be swapped, and in tests faked. The
  *        implementation of the table is not tested in TDD.

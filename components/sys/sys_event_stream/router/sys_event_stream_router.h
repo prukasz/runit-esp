@@ -1,3 +1,7 @@
+/**
+ * @file sys_event_stream_router.h
+ * @brief The router of the event stream: the FOLLOW and UNFOLLOW ops under MODULE_ID_SYS_EVENT.
+ */
 #pragma once
 
 #include "router_table.h"
@@ -7,7 +11,7 @@
 extern "C" {
 #endif
 
-/* Ops under root key MODULE_ID_SYS_EVENT (SYS_EVENT_STREAM.MD "Follow"), packed, little-endian;
+/* Ops under root key MODULE_ID_SYS_EVENT (sys_event_stream.md), packed, little-endian;
  * contract_event_stream.json names them. The router registers itself (ROUTER_MODULE_REGISTER). */
 
 /**

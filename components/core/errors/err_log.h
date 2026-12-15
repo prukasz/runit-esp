@@ -1,10 +1,10 @@
-#pragma once
-
 /**
  * @file err_log.h
  * @brief A chain as log text (err_log.c). err_report logs by itself: this is for the few that print a chain they do
  * not report (a sink, which must not report), for a context line before the chain, and for switching the lines off.
  */
+
+#pragma once
 
 #include <stdbool.h>
 #include "errors.h"

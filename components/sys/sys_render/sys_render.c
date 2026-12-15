@@ -1,5 +1,5 @@
 /**
- * @file
+ * @file sys_render.c
  * @brief The render adapter (sys_render): the state of one installed display, the checks of the
  *        arguments of install and set_rotation, and the acquiring and releasing of what the engine
  *        runs on (its pool, the draw buffers, its display). The engine itself (sys_render_driver)
@@ -70,21 +70,24 @@ typedef struct {
     bool redraw; /**< A flush was lost: the whole screen again after the round */
 } render_t;
 
+/** @brief The adapter's one instance: its state, install args, engine objects and draw buffers */
 static render_t s;
 
 /** @brief What the listener flagged, taken by the render task (BIT_*) */
 static uint8_t s_bits;
 
+/** @brief The display events the adapter listens to: SUSPENDED, RESUMED, RESET, REMOVED */
 static const uint32_t k_device_events[SUB_COUNT] = {SYS_DEVICE_EV_SUSPENDED, SYS_DEVICE_EV_RESUMED,
                                                     SYS_DEVICE_EV_RESET, SYS_DEVICE_EV_REMOVED};
 
 /** @brief The state last published as RENDER_EV_STATE_CHANGED (EMPTY at boot) */
 static sys_render_state_e s_state_pub = SYS_RENDER_STATE_EMPTY;
 
+/** @brief The render lock: taken by the adapter's functions and by sys_render_lock() */
 U_RECURSIVE_MUTEX_DEFINE(s_lock);
-/* The end of the flush in flight: given by the display's done (ISR), taken by wait */
+/** @brief The end of the flush in flight: given by the display's done (ISR), taken by wait */
 U_BINARY_SEM_DEFINE(s_flush_done);
-/* The render task (not in TDD): started by the first install, runs sys_render_task_step */
+/** @brief The render task (not in TDD): started by the first install, runs sys_render_task_step */
 U_TASK_DEFINE(s_task, CONFIG_SYS_RENDER_TASK_STACK);
 
 static void finish_flush(bool reset_on_timeout);
@@ -125,7 +128,11 @@ static void release(void)
     __atomic_store_n(&s_bits, 0, __ATOMIC_RELAXED);
 }
 
-/** @brief Takes the state; a state other than the last published is published (deferred) */
+/**
+ * @brief Sets the state. A state other than the last published one is published (deferred); RUNNING
+ * wakes the render task.
+ * @param[in] state The new state
+ */
 static void set_state(sys_render_state_e state)
 {
     s.state = state;
@@ -138,6 +145,11 @@ static void set_state(sys_render_state_e state)
     }
 }
 
+/**
+ * @brief Checks the refresh rate and the pool size against their config ranges (both ends allowed).
+ * @param[in] in The install args
+ * @return ERR_RENDER_REFRESH_HZ_OUT_OF_RANGE, ERR_RENDER_HEAP_BYTES_OUT_OF_RANGE, or NULL
+ */
 static err_h check_install_args(const sys_render_install_t *in)
 {
     ERR_CHECK_IN_RANGE(in->refresh_hz, CONFIG_SYS_RENDER_REFRESH_HZ_MIN, CONFIG_SYS_RENDER_REFRESH_HZ_MAX,
@@ -149,7 +161,12 @@ static err_h check_install_args(const sys_render_install_t *in)
     return NULL;
 }
 
-/** @brief Reads GEOMETRY and ORIENTATION of the display and sizes the draw buffer */
+/**
+ * @brief Reads GEOMETRY and ORIENTATION of the display and sizes the draw buffer.
+ * @param[in] id The display
+ * @param[out] panel Its native size, format, orientation and draw buffer size
+ * @return The display's error, ERR_RENDER_PIXEL_FORMAT_UNSUPPORTED, ERR_RENDER_ROW_EXCEEDS_FLUSH_MAX, or NULL
+ */
 static err_h read_panel(uint8_t id, panel_t *panel)
 {
     display_geometry_t geometry;
@@ -184,22 +201,37 @@ static err_h read_panel(uint8_t id, panel_t *panel)
     return NULL;
 }
 
-/** @brief ERR_RENDER_ALLOC_FAILED for `bytes` of memory of `caps`, with what is left of it */
+/**
+ * @brief Makes the ERR_RENDER_ALLOC_FAILED error for `bytes` of memory of `caps`, with the largest free
+ * block of `caps` left in it.
+ * @param[in] bytes The size asked for
+ * @param[in] caps BOARD_MEM_* the block had to be
+ * @return ERR_RENDER_ALLOC_FAILED
+ */
 static err_h alloc_failed(uint32_t bytes, uint32_t caps)
 {
     return ERR_NEW(ERR_RENDER_ALLOC_FAILED, .bytes = bytes, .free = board_mem_largest_free(caps));
 }
 
-/** @brief A block of `caps`, else of `fallback`; NULL when neither is left */
+/**
+ * @brief A block of `caps`, else one of `fallback`.
+ * @param[in] bytes The size of the block
+ * @param[in] caps BOARD_MEM_* asked for first
+ * @param[in] fallback BOARD_MEM_* asked for when `caps` gives NULL
+ * @return The block, or NULL when neither gives one
+ */
 static void *take(uint32_t bytes, uint32_t caps, uint32_t fallback)
 {
     void *block = board_mem_alloc(bytes, caps);
     return block != NULL ? block : board_mem_alloc(bytes, fallback);
 }
 
-/* ---- flush (not in TDD: DESIGN §5 "Flush") ---- */
+/* ---- flush (not in TDD) ---- */
 
-/** @brief The display's done, from the transfer-done ISR: only gives the semaphore */
+/**
+ * @brief The display's done, from the transfer-done ISR: only gives the semaphore.
+ * @param[in] ctx Unused
+ */
 static void on_flush_done(void *ctx)
 {
     (void)ctx;
@@ -208,7 +240,13 @@ static void on_flush_done(void *ctx)
     portYIELD_FROM_ISR(woken);
 }
 
-/** @brief The engine's flush: hands the window to the display; a refusal ends the flush now */
+/**
+ * @brief The engine's flush: hands the window to the display; a refusal ends the flush now.
+ * @param[in] ctx Unused
+ * @param[in] w Where the pixels go
+ * @param[in] px The pixels of the window
+ * @param[in] len Bytes of the window
+ */
 static void on_flush(void *ctx, const display_window_t *w, const void *px, uint32_t len)
 {
     (void)ctx;
@@ -230,6 +268,7 @@ static void on_flush(void *ctx, const display_window_t *w, const void *px, uint3
 /**
  * @brief Waits for the end of the flush in flight, if any. On its timeout: reported, and with
  * reset_on_timeout the display is reset (its RESET event turns the panel back and redraws)
+ * @param[in] reset_on_timeout Whether a timeout also resets the display
  */
 static void finish_flush(bool reset_on_timeout)
 {
@@ -248,7 +287,10 @@ static void finish_flush(bool reset_on_timeout)
     }
 }
 
-/** @brief The engine's wait: the end of the flush (or its timeout), then the engine goes on */
+/**
+ * @brief The engine's wait: the end of the flush (or its timeout), then the engine goes on.
+ * @param[in] ctx Unused
+ */
 static void on_flush_wait(void *ctx)
 {
     (void)ctx;
@@ -256,7 +298,12 @@ static void on_flush_wait(void *ctx)
     sys_render_driver.display_flush_ready(s.display);
 }
 
-/** @brief Takes the pool and the draw buffers, starts the engine and makes its display */
+/**
+ * @brief Takes the pool and the draw buffers, starts the engine and makes its display.
+ * @param[in] in The install args
+ * @param[in] panel The panel as read_panel found it
+ * @return ERR_RENDER_ALLOC_FAILED when the pool, a buffer or the display cannot be made, else NULL
+ */
 static err_h acquire(const sys_render_install_t *in, const panel_t *panel)
 {
     s.pool = take(in->heap_bytes, RENDER_POOL_CAPS, RENDER_POOL_FALLBACK);
@@ -297,7 +344,12 @@ static err_h acquire(const sys_render_install_t *in, const panel_t *panel)
     return NULL;
 }
 
-/** @brief Flags what happened to the display; the render task does the rest */
+/**
+ * @brief Flags what happened to the display; the render task does the rest.
+ * @param[in] event The device event (its source and tag)
+ * @param[in] ctx Unused
+ * @return NULL
+ */
 static err_h on_device_event(const sys_event_t *event, void *ctx)
 {
     (void)ctx;
@@ -315,6 +367,10 @@ static err_h on_device_event(const sys_event_t *event, void *ctx)
     return NULL;
 }
 
+/**
+ * @brief Subscribes to the display's SUSPENDED, RESUMED, RESET and REMOVED events.
+ * @return The error of a subscription, or NULL
+ */
 static err_h subscribe_events(void)
 {
     for (uint8_t i = 0; i < SUB_COUNT; i++) {
@@ -365,7 +421,7 @@ static void handle_reset_bit(void)
     }
 }
 
-/** @brief Announces the reset, frees all and brings the adapter back to EMPTY (not EMPTY now) */
+/** @brief Announces the reset, frees all and brings the adapter back to EMPTY */
 static void drop_adapter(void)
 {
     err_report(SYS_EVENT_PUBLISH(RENDER_EV_RESET, 0, 0));
@@ -555,9 +611,12 @@ uint32_t sys_render_task_step(void)
     return next_ms < CONFIG_SYS_RENDER_TASK_SLEEP_MAX_MS ? next_ms : CONFIG_SYS_RENDER_TASK_SLEEP_MAX_MS;
 }
 
-/* ---- the render task (not in TDD: DESIGN §5) ---- */
+/* ---- the render task (not in TDD) ---- */
 
-/** @brief The loop: sleeps until woken or until the engine's next round, then one step */
+/**
+ * @brief The loop: sleeps until woken or until the engine's next round, then one step.
+ * @param[in] arg Unused
+ */
 static void render_task(void *arg)
 {
     (void)arg;
@@ -575,7 +634,8 @@ static void start_task(void)
 {
     if (s_task == NULL) {
 #if defined(ESP_PLATFORM) && defined(CONFIG_FREERTOS_NUMBER_OF_CORES) && (CONFIG_FREERTOS_NUMBER_OF_CORES > 1)
-        /* Pin to Core 1 so BLE/esp_timer/SPI interrupts on Core 0 never preempt LVGL rendering. */
+        /* Pinned to CONFIG_SYS_RENDER_TASK_CORE (core 1 by default) so BLE, esp_timer and SPI interrupts
+           on core 0 never preempt the rendering. */
         U_TASK_START_ON_CORE(s_task, render_task, NULL, CONFIG_SYS_RENDER_TASK_PRIORITY,
                              CONFIG_SYS_RENDER_TASK_CORE);
 #else

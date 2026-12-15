@@ -1,3 +1,8 @@
+/**
+ * @file sys_event.c
+ * @brief Event bus (sys_event): the subscription table, the publish path, the lanes (a ring buffer and a task each),
+ *        the holds, and the subscriptions. The API and the event format: sys_event.h.
+ */
 #include "sys_event.h"
 
 #include <stddef.h>
@@ -10,7 +15,7 @@ ERR_MODULE_DEFINE(MODULE_ID_SYS_EVENT, ERR_SYS_EVENT_MAP)
 
 _Static_assert(CONFIG_SYS_EVENT_MAX_SUBS <= 255, "a subscription handle keeps the slot in a u8");
 
-/* A subscription: which events, and a listener function called inline (in the publisher's task) or queued (in the
+/** @brief A subscription: which events, and a listener function called inline (in the publisher's task) or queued (in the
  * task of its lane, for that lane's events). A free slot has no function. `gen` counts the subscriptions the slot has
  * had (1..255, never 0) and stays when the slot is freed: a handle is [gen u8][slot u8], so the handle of a listener
  * that is gone names no listener, also after the slot was taken again, and handle 0 is never one. */
@@ -36,8 +41,8 @@ typedef struct {
 #define ITEM_INLINE 0x01u  // the inline listeners have not run yet (a deferred publish, an ISR)
 #define ITEM_UPTIME 0x02u  // t_ms is an uptime reading (an ISR can't read the clock): the task turns it into the clock
 
-/* An item as it is built and as it lies in the ring buffer: what is left to do, then the event and its payload (the
- * header ends in a flexible array, so the bytes are a plain array). The event starts at 4, so in an item at a 4 B
+/** @brief An item as it is built and as it lies in the ring buffer: what is left to do, then the event and its payload
+ * (the header ends in a flexible array, so the bytes are a plain array). The event starts at 4, so in an item at a 4 B
  * boundary (the stack, the ring) every field of it is aligned. */
 typedef struct __attribute__((aligned(4))) {
   uint32_t todo;  // ITEM_*
@@ -55,8 +60,10 @@ _Static_assert(offsetof(item_t, event) == 4, "the event at a 4 B boundary");
 SYS_EVENT_LANES(LANE_DEFINE)
 
 #define LANE_RING(L) &sys_event_ring_##L,
+/** @brief The ring buffer of each lane, indexed by sys_event_lane_e. */
 static RingbufHandle_t* const s_rings[SYS_EVENT_LANE_COUNT] = {SYS_EVENT_LANES(LANE_RING)};
 
+/** @brief The subscription table, and the per-lane counts of ISR events a full ring dropped. */
 static struct {
   sub_t subs[CONFIG_SYS_EVENT_MAX_SUBS];  // under s_lock; `fn` written with atomic stores, read without it too
   /* ISR events a lane's ring couldn't take. Counts up and wraps; only the ISR side writes it, the lane's task reads it
@@ -64,10 +71,11 @@ static struct {
   uint32_t isr_drops[SYS_EVENT_LANE_COUNT];           // ISRs of both cores count up: atomics only
   uint32_t isr_drops_reported[SYS_EVENT_LANE_COUNT];  // each by its lane's task only
 } s_event;
+/** @brief Spinlock of s_event.subs: short copies only. */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;  // s_event.subs: short copies only, never held while calling out
 
-/* Per task: the hold its publishes go into (sys_event_hold), NULL when it holds nothing. Only a pointer lives here:
- * the room for the events is on the stack of the task that holds. */
+/** @brief The hold this task's publishes go into (sys_event_hold), NULL when it holds nothing. Only a pointer lives
+ * here: the room for the events is on the stack of the task that holds. */
 static __thread sys_event_hold_t* s_hold;
 
 #define PAD4(n) (((uint32_t)(n) + 3u) & ~3u)
@@ -96,21 +104,37 @@ bool sys_event_match(const sys_event_key_t* filter, const sys_event_t* e) {
   return filter->tag == k->tag;
 }
 
-// A used slot of the kind asked for (inline or queued listeners; a queued one of the event's lane) that matches it.
+/**
+ * @brief Whether slot `s` is a used slot of the kind asked for (inline or queued listeners; a queued one of the event's
+ * lane) and its filter matches the event.
+ * @param[in] s           The subscription slot (read under s_lock or without it, as the caller does)
+ * @param[in] e           The event
+ * @param[in] inline_call true for the inline listeners, false for the queued ones
+ * @return true when the listener is called for `e`.
+ */
 static bool sub_matches(const sub_t* s, const sys_event_t* e, bool inline_call) {
   return s->fn != NULL && s->inline_call == inline_call && (inline_call || s->lane == SYS_EVENT_LANE_OF(e->flags)) &&
          sys_event_match(&s->filter, e);
 }
 
-// A free slot, seen without the lock: skipped. One taken meanwhile misses only an event published before it was.
+/**
+ * @brief Whether slot `i` has no listener, read without s_lock: a free slot is skipped. A slot taken meanwhile misses
+ * only an event published before it was.
+ * @param[in] i Slot index, below CONFIG_SYS_EVENT_MAX_SUBS
+ * @return true when the slot is free.
+ */
 static bool free_slot(uint32_t i) {
   return __atomic_load_n(&s_event.subs[i].fn, __ATOMIC_RELAXED) == NULL;
 }
 
-/* Calls the listeners of one kind (inline or queued) that match, in table order. Each slot is copied under the lock
- * and called outside it; one slot per lock, since a copy of the whole table would take CONFIG_SYS_EVENT_MAX_SUBS x
- * 21 B of the publisher's stack (an esp_timer task, a router task). A listener's failure is reported with the event;
- * the other listeners still run. */
+/**
+ * @brief Calls the listeners of one kind (inline or queued) that match the event, in table order. Each slot is copied
+ * under s_lock and called outside it; one slot per lock, since a copy of the whole table would take CONFIG_SYS_EVENT_MAX_SUBS
+ * x 20 B (sizeof(sub_t)) of the publisher's stack (an esp_timer task, a router task). A listener's failure is reported
+ * with the event; the other listeners still run.
+ * @param[in] e           The event
+ * @param[in] inline_call true for the inline listeners, false for the queued ones
+ */
 static void run_listeners(const sys_event_t* e, bool inline_call) {
   for (uint32_t i = 0; i < CONFIG_SYS_EVENT_MAX_SUBS; i++) {
     if (free_slot(i)) {
@@ -134,6 +158,11 @@ static void run_listeners(const sys_event_t* e, bool inline_call) {
   }
 }
 
+/**
+ * @brief Whether a queued listener of the event's lane matches it (checked under s_lock).
+ * @param[in] e The event
+ * @return true when one does, so the event is queued for its lane.
+ */
 static bool any_queued_listener(const sys_event_t* e) {
   bool any = false;
   portENTER_CRITICAL(&s_lock);
@@ -148,7 +177,12 @@ static bool any_queued_listener(const sys_event_t* e) {
  * Publish and the event task
  * ------------------------------------------------------------------------- */
 
-// Keeps a stamped event in the task's hold: [size u32][the event, padded to 4 B]. false when it does not fit.
+/**
+ * @brief Keeps a stamped event in the task's hold: [size u32][the event, padded to 4 B].
+ * @param[in,out] hold The hold of this task (s_hold)
+ * @param[in]     ev   The stamped event
+ * @return false when it does not fit the hold's room, true when it is kept.
+ */
 static bool hold_put(sys_event_hold_t* hold, const sys_event_t* ev) {
   const uint32_t size = (uint32_t)sizeof(sys_event_t) + ev->len;
   const uint32_t need = (uint32_t)sizeof(size) + PAD4(size);
@@ -247,7 +281,10 @@ void sys_event_release(sys_event_hold_t* hold) {
   hold->used = 0;
 }
 
-/* A lane's task: the items of its ring, one at a time. */
+/**
+ * @brief A lane's task: takes the items of its ring one at a time and runs their listeners.
+ * @param[in] arg The lane, as a sys_event_lane_e cast to a pointer
+ */
 static void event_task(void* arg) {
   const uint32_t lane = (uint32_t)(uintptr_t)arg;
   RingbufHandle_t ring = *s_rings[lane];
@@ -283,7 +320,9 @@ static void event_task(void* arg) {
 #define LANE_START(L) \
   U_TASK_START(sys_event_task_##L, event_task, (void*)(uintptr_t)SYS_EVENT_LANE_##L, CONFIG_SYS_EVENT_##L##_TASK_PRIO);
 
-// The lanes' tasks: static (stack and TCB in U_TASK_DEFINE), so they start before app_main.
+/**
+ * @brief Starts the lanes' tasks before app_main: their stacks and TCBs are static (U_TASK_DEFINE).
+ */
 __attribute__((constructor)) static void lanes_start(void) {
   SYS_EVENT_LANES(LANE_START)
 }

@@ -1,3 +1,8 @@
+/**
+ * @file vm_obj_build.h
+ * @brief VM object and accessor construction (vm_obj_build.c): validation, arena allocation and fixed-path binding.
+ */
+
 #pragma once
 #include "errors.h"
 #include "vm_errors.h"
@@ -122,6 +127,7 @@ MUST_USE err_h vm_accessor_set_name(vm_accessor_t* acc, uint8_t pos, const char*
  * cache (VM_ACC_F_CACHED), which vm_acc_resolve() returns from then on; one that doesn't resolve is refused, so no
  * fixed path fails at run time. Any other path is walked when used.
  *
- * @return err_h NULL, ERR_VM_ACC_UNKNOWN_ID (no root) or ERR_VM_ACC_OOB (the literal step is past the end).
+ * @param[in,out] acc Accessor handle to check and bind.
+ * @return err_h NULL, ERR_NULL_PTR, ERR_VM_ACC_UNKNOWN_ID (no root) or ERR_VM_ACC_OOB (the literal step is past the end).
  */
 MUST_USE err_h vm_accessor_bind(vm_accessor_t* acc);

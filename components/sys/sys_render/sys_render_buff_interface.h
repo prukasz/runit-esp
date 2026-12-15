@@ -1,7 +1,6 @@
 /**
- * @file
- * @brief Memory the platform gives: one contract, provided by the board (on ESP: heap_caps). For
- *        now here; it is meant to move to a board header next to board_time.h.
+ * @file sys_render_buff_interface.h
+ * @brief Memory the platform gives: one contract, provided by the board (on ESP: heap_caps).
  */
 #pragma once
 #include <stdint.h>
@@ -12,9 +11,12 @@
  * that cannot give the combination (INTERNAL and SPIRAM together, SPIRAM without PSRAM) gives
  * NULL, it never gives a block that is something else.
  */
-#define BOARD_MEM_INTERNAL (1u << 0) /**< In the chip's internal RAM */
-#define BOARD_MEM_SPIRAM (1u << 1)   /**< In the external PSRAM */
-#define BOARD_MEM_DMA (1u << 2)      /**< DMA-capable: aligned (also its size) for the bus */
+/** @brief In the chip's internal RAM */
+#define BOARD_MEM_INTERNAL (1u << 0)
+/** @brief In the external PSRAM */
+#define BOARD_MEM_SPIRAM (1u << 1)
+/** @brief DMA-capable: aligned (also its size) for the bus */
+#define BOARD_MEM_DMA (1u << 2)
 
 /**
  * @brief Allocates a block.

@@ -1,3 +1,7 @@
+/**
+ * @file sys_uart_errors.h
+ * @brief The errors of sys_uart_contract (MODULE_ID_UART): the error map and its tags.
+ */
 #pragma once
 
 #include "errors.h"

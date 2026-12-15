@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_helpers.c
+ * @brief Out-of-line block plumbing: the user mutation boundary for block objects (vm_block_obj_*).
+ */
 #include "vm_block_helpers.h"
 #include "vm_obj_access.h"
 

@@ -1,3 +1,11 @@
+/**
+ * @file sys_device_hooks.h
+ * @brief How the app wires itself into the registry: the call as a command makes it (the device router), the
+ * interceptors and the remote hook. Used by the modules that carry commands (sys_device_router), a policy (the power
+ * manager) or a remote device (sys_device_remote); no driver and no block uses them. What happened to a device (created,
+ * removed, suspended, resumed, reset) is not a hook: the registry publishes it as an event (SYS_DEVICE).
+ */
+
 #pragma once
 
 #include "sys_device.h"
@@ -5,13 +13,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief How the app wires itself into the registry: the call as a command makes it (the device router), the
- * interceptors and the remote hook. Used by the modules that carry commands (sys_device_router), a policy (the power
- * manager) or a remote device (sys_device_remote); no driver and no block uses them. What happened to a device (created,
- * removed, suspended, resumed, reset) is not a hook: the registry publishes it as an event (SYS_DEVICE).
- */
 
 /* ----------------------------------------------------------------------------
  * Commands
@@ -37,13 +38,13 @@ MUST_USE err_h sys_device_call_routed(uint8_t id, uint8_t dir, uint16_t op, cmd_
  * @brief A contract's interceptor: sees every sys_device_call of an op of its contract before the device does, remote
  * commands included. A call is a chain of stages, each taking `in` and giving `out`, and the `out` of one is the `in`
  * of the next: caller -> interceptor -> device -> caller; then the interceptor is told how the call ended
- * (sys_device_intercept_done_f). The interceptor's `out` is the command that goes on to the
- * device (a value clamped to a limit: the device does not know); the device's `out` is the answer that goes back. The
- * interceptor does not run the op: the registry does, with the interceptor's `out`. A policy that can be switched off
- * is a setting of its own module, which the interceptor reads (it passes the call on as it is). Runs without any lock
- * of the registry; it may call other devices (an ordinary nested call). What it decides on is shared by the calls of every device and task (a
- * budget), so it decides and takes under a lock of its own module, and gives back in its `done` stage what a call
- * that failed did not use.
+ * (sys_device_intercept_done_f). The interceptor's `out` is the command that goes on to the device (a value clamped
+ * to a limit: the device does not know); the device's `out` is the answer that goes back. The interceptor does not
+ * run the op: the registry does, with the interceptor's `out`. A policy that can be switched off is a setting of its
+ * own module, which the interceptor reads (it passes the call on as it is). Runs without any lock of the registry;
+ * it may call other devices (an ordinary nested call). What it decides on is shared by the calls of every device and
+ * task (a budget), so it decides and takes under a lock of its own module, and gives back in its `done` stage what a
+ * call that failed did not use.
  * @param[in]  id  Device ID
  * @param[in]  dir cmd_dir_e: the read or the write side
  * @param[in]  op  Op number, SYS_DEVICE_OP(contract, n)
@@ -85,14 +86,14 @@ MUST_USE err_h sys_device_set_interceptor(uint8_t contract, sys_device_intercept
  * @brief The remote hook: carries one call of a remote device to its board, without any lock of the registry (a
  * caller's own lock may be held). The registry has checked the op against the device's type (in the table, not
  * LOCAL, not a write while suspended); the hook builds the device command for that board (`where->remote_id` in place
- * of the local ID) and runs it as `where->flags` says (WIRED: waits for the answer; WIRELESS: SYS_DEVICE_REMOTE.MD).
+ * of the local ID) and runs it as `where->flags` says (WIRED: waits for the answer; WIRELESS: sys_device_remote.md).
  * @param where Where the device is: a copy, valid during the call
  * @param dir   cmd_dir_e
  * @param op    Op number, SYS_DEVICE_OP(contract, n)
  * @param op_flags The op's SYS_DEVICE_OP_* of its row (DIRECT: a read never served from a watch's copy)
  * @param in    The op's payload
  * @param out   The answer: a read's value
- * @return NULL; ERR_DEV_REMOTE_DOWN, ERR_WATCH_NO_VALUE (later), the answer's error.
+ * @return NULL; ERR_DEV_REMOTE_DOWN; ERR_WATCH_NO_VALUE (a wireless read before the watch has a copy); the answer's error.
  */
 typedef err_h (*sys_device_remote_f)(const sys_device_remote_t* where, uint8_t dir, uint16_t op, uint8_t op_flags,
                                      cmd_in_t in, cmd_out_t* out);

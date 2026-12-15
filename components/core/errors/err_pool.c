@@ -16,10 +16,16 @@
 _Static_assert(BLOCK_SIZE % 4 == 0, "ERRORS_POOL_BLOCK_SIZE must be a multiple of 4");
 _Static_assert(BLOCK_SIZE > ERR_HDR_LEN, "ERRORS_POOL_BLOCK_SIZE leaves no room for data");
 
+/** @brief The pool's blocks; each one holds one error node. */
 static uint8_t s_blocks[BLOCKS][BLOCK_SIZE] __attribute__((aligned(4)));
-static uint32_t s_used[WORDS];  // bit i of word w: block w * 32 + i is out; changed with atomics only
+/** @brief One bit per block, set while the block is out: bit i of word w is block w * 32 + i. Changed with atomics only. */
+static uint32_t s_used[WORDS];
 
-// The bits of word `w` that stand for a block: the last word may have fewer than 32.
+/**
+ * @brief The bits of a word of s_used that stand for a block: the last word may have fewer than 32.
+ * @param w The word's index.
+ * @return A mask of the block bits of word `w`.
+ */
 static uint32_t blocks_of(uint32_t w) {
   return (w == WORDS - 1u && BLOCKS % 32u != 0u) ? (1u << (BLOCKS % 32u)) - 1u : UINT32_MAX;
 }

@@ -1,3 +1,7 @@
+/**
+ * @file sys_power_usb_pd_id.h
+ * @brief The USB-PD sink contract's module ID (MODULE_ID_PD), declared in module_id.h.
+ */
 #pragma once
 
 #include "module_id.h"

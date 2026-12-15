@@ -1,3 +1,9 @@
+/**
+ * @file data_matrix_setup.c
+ * @brief Board connectivity wiring (runit.md "The board's data"): creates the system providers, attaches the
+ * built-in sessions and links their sub-ports, raw streams and BLE/MQTT topics.
+ */
+
 #include "runit_connectivity.h"
 
 #include <stdio.h>
@@ -26,33 +32,40 @@
 #include "vm_id.h"
 #include "utils.h"
 
+/** @brief Console provider config: non-blocking receive into the session. */
 static const provider_console_cfg_t k_console = {.rx_flags = CMD_SEND_NOWAIT};
-// The characteristics of both providers are in the one runIT service, made below.
+/** @brief BLE session provider config; its characteristic lives in the runIT service created below. */
 static const provider_ble_cfg_t k_ble = {
     .svc = RUNIT_BLE_SERVICE, .chr = RUNIT_BLE_SESSION, .flags = PROVIDER_BLE_FRAMED,
     .rx_flags = CMD_SEND_NOWAIT, .name = "runit"};
-// The way through this board to another one: no session and no link at boot (RUNIT.MD "The bridge").
+/** @brief BLE bridge provider config: framed link through this board to another board, no session at boot (runit.md "The bridge"). */
 static const provider_ble_cfg_t k_ble_bridge = {
     .svc = RUNIT_BLE_SERVICE, .chr = RUNIT_BLE_BRIDGE, .flags = PROVIDER_BLE_FRAMED,
     .rx_flags = CMD_SEND_NOWAIT, .name = "bridge"};
+/** @brief BLE raw logs characteristic config. */
 static const provider_ble_cfg_t k_ble_logs = {
     .svc = RUNIT_BLE_SERVICE, .chr = RUNIT_BLE_LOGS, .name = "logs"};
+/** @brief BLE raw telemetry characteristic config. */
 static const provider_ble_cfg_t k_ble_telemetry = {
     .svc = RUNIT_BLE_SERVICE, .chr = RUNIT_BLE_TELEMETRY, .name = "telemetry"};
-// The MQTT providers' configs: their topics hold the board's MAC, so they are made at boot (mqtt_topics).
+/** @brief MQTT session provider config; topics hold the board's MAC, filled at boot by mqtt_topics(). */
 static provider_mqtt_cfg_t k_mqtt = {.flags = PROVIDER_MQTT_FRAMED, .rx_flags = CMD_SEND_NOWAIT};
+/** @brief MQTT bridge provider config; topics filled at boot by mqtt_topics(). */
 static provider_mqtt_cfg_t k_mqtt_bridge = {.flags = PROVIDER_MQTT_FRAMED, .rx_flags = CMD_SEND_NOWAIT};
+/** @brief MQTT raw logs provider config; publish topic filled at boot by mqtt_topics(). */
 static provider_mqtt_cfg_t k_mqtt_logs = {.flags = 0u, .rx_flags = 0u};
+/** @brief MQTT raw telemetry provider config; publish topic filled at boot by mqtt_topics(). */
 static provider_mqtt_cfg_t k_mqtt_telemetry = {.flags = 0u, .rx_flags = 0u};
 
-// A provider of the board's own: its id, its type and the driver's CREATE config.
+/** @brief A provider of the board's own: its id, its type and the driver's CREATE config. */
 typedef struct {
-  uint8_t id;
-  uint8_t type;
-  const void* cfg;
-  uint8_t cfg_len;
+  uint8_t id;        /**< RUNIT_PROVIDER_* */
+  uint8_t type;      /**< sys_data_provider_type_e */
+  const void* cfg;   /**< Driver CREATE config */
+  uint8_t cfg_len;   /**< Size of cfg in bytes */
 } provider_row_t;
 
+/** @brief Table of the board's built-in system providers created at boot. */
 static const provider_row_t k_providers[] = {
     {RUNIT_PROVIDER_CONSOLE, SYS_DATA_PROVIDER_TYPE_CONSOLE, &k_console, sizeof(k_console)},
     {RUNIT_PROVIDER_BLE, SYS_DATA_PROVIDER_TYPE_BLE, &k_ble, sizeof(k_ble)},
@@ -65,67 +78,89 @@ static const provider_row_t k_providers[] = {
     {RUNIT_PROVIDER_MQTT_BRIDGE, SYS_DATA_PROVIDER_TYPE_MQTT, &k_mqtt_bridge, sizeof(k_mqtt_bridge)},
 };
 
-// A sub-port of a session and its links: IN, the sub-port to its module's port (what the peer sends: commands, other
-// boards' records and events, entries); OUT, the module's port to the sub-port (what the peer hears).
+/** @brief Sub-port link direction bits: IN connects sub-port to module; OUT connects module to sub-port. */
 #define IN  1u
 #define OUT 2u
 
+/** @brief A sub-port of a session and the directions in which it links to its module port. */
 typedef struct {
-  uint8_t module;
-  uint8_t ways;
+  uint8_t module;  /**< MODULE_ID_* */
+  uint8_t ways;    /**< Bitmask of IN and OUT */
 } sub_row_t;
 
-// The runIT BLE pair (the app): its commands, the errors, the events and the remote devices' frames; logs and
-// telemetry have their own characteristics, raw. REMOTE is IN only: its frames out go to the sub-port by name. VM is OUT only: the program's telemetry.
+/**
+ * @brief Sub-ports for the BLE and MQTT app sessions: commands, errors, events and remote-device frames; logs and
+ * telemetry use their own raw outputs. REMOTE is IN only (answers route back by name); VM is OUT only (telemetry).
+ */
 static const sub_row_t k_ble_subs[] = {
     {MODULE_ID_ROUTER, IN}, {MODULE_ID_ERRORS, IN | OUT}, {MODULE_ID_SYS_EVENT, IN | OUT}, {MODULE_ID_REMOTE, IN},
     {MODULE_ID_VM, OUT}};
 
-// The console (the app or a board): everything, the logs, the watches' entries and the remote devices' frames too.
+/** @brief Sub-ports for the console session: everything, including logs, watch entries and remote-device frames. */
 static const sub_row_t k_console_subs[] = {
     {MODULE_ID_ROUTER, IN},      {MODULE_ID_ERRORS, IN | OUT}, {MODULE_ID_SYS_EVENT, IN | OUT},
     {MODULE_ID_WATCH, IN | OUT}, {MODULE_ID_LOG, OUT},         {MODULE_ID_REMOTE, IN},
     {MODULE_ID_VM, OUT}};
 
-// A board's session (a slave's or a master's, made at run time by ATTACH with SYS_SESSION_SLAVE / _MASTER): the same
-// rows for every board, the records going up the tree. A slave's errors, events and entries come in and are passed on
-// to the app's session (never back); this board's own go up to its master. Its commands come in, so does the remote
-// devices' frames; a call to the peer goes to its router sub-port by name.
+/**
+ * @brief Sub-port template for a slave board's session (made at runtime by ATTACH with SYS_SESSION_SLAVE): slave
+ * errors, events, watches and VM telemetry flow in toward the master/app.
+ */
 static const sys_session_sub_t k_slave_subs[] = {
     {MODULE_ID_ROUTER, SYS_SESSION_IN}, {MODULE_ID_ERRORS, SYS_SESSION_IN}, {MODULE_ID_SYS_EVENT, SYS_SESSION_IN},
     {MODULE_ID_WATCH, SYS_SESSION_IN},  {MODULE_ID_REMOTE, SYS_SESSION_IN}, {MODULE_ID_VM, SYS_SESSION_IN}};
+
+/**
+ * @brief Sub-port template for a master board's session (made at runtime by ATTACH with SYS_SESSION_MASTER): local
+ * errors, events, watches and VM telemetry flow out to the master.
+ */
 static const sys_session_sub_t k_master_subs[] = {
     {MODULE_ID_ROUTER, SYS_SESSION_IN},  {MODULE_ID_ERRORS, SYS_SESSION_OUT}, {MODULE_ID_SYS_EVENT, SYS_SESSION_OUT},
     {MODULE_ID_WATCH, SYS_SESSION_OUT},  {MODULE_ID_REMOTE, SYS_SESSION_IN},  {MODULE_ID_VM, SYS_SESSION_OUT}};
 
-// A session of the board's own and its dead-man: the default (a safety one when there is a time), or, on BLE with no
-// default, BLE_SILENCE_MS with no safety: only to notice the app that is gone (RUNIT.MD "The app's BLE link").
+/**
+ * @brief A session of the board's own and its dead-man: the default (a safety one when there is a time), or, on BLE
+ * with no default, BLE_SILENCE_MS with no safety, only to notice when the app is gone (runit.md "The app's BLE link").
+ */
 typedef struct {
-  uint8_t provider;
-  const sub_row_t* subs;
-  uint8_t count;
-  uint16_t deadman_ms;
-  uint8_t flags;
+  uint8_t provider;      /**< RUNIT_PROVIDER_* */
+  const sub_row_t* subs; /**< Sub-port link table */
+  uint8_t count;         /**< Number of entries in subs */
+  uint16_t deadman_ms;   /**< Dead-man timeout in ms (0 disables) */
+  uint8_t flags;         /**< SYS_SESSION_* flags */
 } session_row_t;
 
-#define BLE_SILENCE_MS 5000u  // the app pings at a third of it (SYS_SESSION.MD "The dead-man")
+/** @brief Default dead-man timeout and safety flags for built-in sessions. */
+#define BLE_SILENCE_MS 5000u  /**< The app pings at a third of it (sys_session.md "The dead-man") */
 #define DEADMAN_MS     CONFIG_SYS_SYSTEM_DEADMAN_DEFAULT_MS
 #define DEADMAN_FLAGS  (DEADMAN_MS > 0 ? SYS_SESSION_SAFETY : 0u)
 #define BLE_DEADMAN_MS (DEADMAN_MS > 0 ? DEADMAN_MS : BLE_SILENCE_MS)
 
+/** @brief Built-in sessions attached at boot. */
 static const session_row_t k_sessions[] = {
     {RUNIT_PROVIDER_CONSOLE, k_console_subs, ARRAY_LEN(k_console_subs), DEADMAN_MS,     DEADMAN_FLAGS},
     {RUNIT_PROVIDER_BLE,     k_ble_subs,     ARRAY_LEN(k_ble_subs),     BLE_DEADMAN_MS, DEADMAN_FLAGS},
     {RUNIT_PROVIDER_MQTT,    k_ble_subs,     ARRAY_LEN(k_ble_subs),     BLE_DEADMAN_MS, DEADMAN_FLAGS},
 };
 
+/** @brief Data-matrix port ID for a module. */
 #define MODULE_PORT(module) DATA_MATRIX_PORT(DATA_MATRIX_PORT_MODULE, (module))
 
+/**
+ * @brief Connects two data-matrix ports with default link settings.
+ * @param[in] from Source port ID.
+ * @param[in] to   Destination port ID.
+ * @return NULL on success, or data_matrix_connect() error.
+ */
 static err_h connect(data_matrix_port_id_t from, data_matrix_port_id_t to) {
   return data_matrix_connect(&(data_matrix_link_t){.from = from, .to = to});
 }
 
-// A session of the board's own: attached with its sub-ports, each linked its ways.
+/**
+ * @brief Attaches one of the board's own sessions with its sub-ports and links each in its configured directions.
+ * @param[in] row Session descriptor row.
+ * @return NULL on success, or the attach/connect error.
+ */
 static err_h attach(const session_row_t* row) {
   uint8_t modules[CONFIG_SYS_SESSION_PORTS];
   for (uint32_t m = 0; m < row->count; m++) {
@@ -145,9 +180,13 @@ static err_h attach(const session_row_t* row) {
   return NULL;
 }
 
-// The app on BLE left (its BYE) or went silent: the board drops the link. The PC's Bluetooth keeps it up for many
-// seconds after the app is gone, and while it lasts the board does not advertise: the app started again can't find it.
-// Queued, not inline: BYE's answer goes out first.
+/**
+ * @brief Queued event handler for SESSION_EV_LEFT / SESSION_EV_GONE: drops the BLE link when the app disconnects or
+ * goes silent, so the board resumes advertising immediately. Queued so BYE's reply leaves first.
+ * @param[in] event Session event.
+ * @param[in] ctx   Unused.
+ * @return NULL.
+ */
 static err_h on_app_gone(const sys_event_t* event, void* ctx) {
   (void)ctx;
   const bool left = event->key.tag == SESSION_EV_LEFT;
@@ -159,7 +198,10 @@ static err_h on_app_gone(const sys_event_t* event, void* ctx) {
   return NULL;
 }
 
-// The MQTT topics of this board: its Bluetooth MAC in each, so the app finds it by the address it knows it by.
+/**
+ * @brief Formats the board's MQTT topics using its Bluetooth MAC address.
+ * @return NULL on success, or ERR_ESP_ERR if reading the MAC fails.
+ */
 static err_h mqtt_topics(void) {
   uint8_t mac[6];
   ERR_TRY_ESP(esp_read_mac(mac, ESP_MAC_BT));

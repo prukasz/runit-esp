@@ -1,3 +1,7 @@
+/**
+ * @file vm_block_switch.c
+ * @brief The SWITCH block (VM_BLK_SWITCH): stateless up to 16-way branch router driven by an integer selector.
+ */
 #include "vm_blocks.h"
 
 #include "kconfig/vm_core.h"
@@ -10,16 +14,22 @@
  *  VM_BLK_SWITCH -- up to 16-way flow router. Enable-driven and stateless (custom_len = 0).
  */
 
+/** @brief The inputs of the SWITCH block. */
 typedef enum vm_in_switch_e {
-  VM_IN_SWITCH_SELECTOR = 0,
+  VM_IN_SWITCH_SELECTOR = 0,  /**< Zero-based branch index */
 } vm_in_switch_e;
 
+/** @brief The outputs of the SWITCH block. */
 typedef enum vm_out_switch_e {
-  VM_OUT_SWITCH_BRANCH_ANY = 0,  // One per case, 0..15.
+  VM_OUT_SWITCH_BRANCH_ANY = 0,  /**< One boolean branch output per case, 0..15 */
 } vm_out_switch_e;
 
 #include "vm_branch_core.h"
 
+/**
+ * @brief The SWITCH run function: activates the selected case output when enabled and in range, else none.
+ * @param[in] b The block.
+ */
 static void vm_blk_switch(vm_block_h b) {
   const vm_accessor_t* in0 = vm_block_get_inputs(b)[VM_IN_SWITCH_SELECTOR];
   uint8_t taken = VM_BRANCH_NONE;

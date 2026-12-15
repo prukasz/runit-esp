@@ -1,9 +1,10 @@
 /**
- * @file
- * @brief sys_screen: LVGL screens and widgets made at run time on the render adapter (sys_render), each under an ID
- *        given from above (1 .. CONFIG_SYS_SCREEN_OBJECTS_MAX), a slot of one static table. Every call takes the
- *        render lock. The engine is reached only through sys_screen_driver (sys_screen_interface.h). Its remote
- *        commands are under MODULE_ID_SCREEN (router/sys_screen_router.h).
+ * @file sys_screen.h
+ * @brief sys_screen: LVGL screens and widgets made at run time on the render adapter (sys_render), each
+ *        under an ID given from above (1 .. CONFIG_SYS_SCREEN_OBJECTS_MAX), a slot of one static table.
+ *        Every call takes the render lock. The engine is reached only through sys_screen_driver
+ *        (sys_screen_interface.h). Its remote commands are under MODULE_ID_SCREEN
+ *        (router/sys_screen_router.h).
  */
 #pragma once
 
@@ -30,9 +31,11 @@ typedef enum sys_screen_type_e {
 /** @brief The last member of sys_screen_type_e: the types are 0 .. this */
 #define SYS_SCREEN_TYPE_LAST SYS_SCREEN_TYPE_CHART
 
-/** @brief An object's property (SCREEN_OP_SET): its value is the bytes after the head, packed, little-endian. A colour
- * is a u32 0xRRGGBB. Width, height, colours and font take 0 bytes to reset back to the engine's default (or
- * inherited). Wire format: never renumber. */
+/**
+ * @brief An object's property (SCREEN_OP_SET): its value is the bytes after the head, packed, little-endian.
+ * A colour is a u32 0xRRGGBB. Width, height, colours, font, radius and border width take 0 bytes to reset
+ * back to the engine's default (or inherited). Wire format: never renumber.
+ */
 //#ref-enum @alias Widget property
 typedef enum sys_screen_prop_e {
     SYS_SCREEN_PROP_X               = 1,  //@alias X @description i16 x: in its parent, px; every widget
@@ -55,11 +58,16 @@ typedef enum sys_screen_prop_e {
 /** @brief The last member of sys_screen_prop_e: the properties are 1 .. this */
 #define SYS_SCREEN_PROP_LAST SYS_SCREEN_PROP_BORDER_WIDTH
 
-/** @brief SYS_SCREEN_PROP_RADIUS that rounds the corners fully: a circle when the width and the height are equal, else
- * a pill */
+/**
+ * @brief The SYS_SCREEN_PROP_RADIUS value that rounds the corners fully: a circle when the width and the
+ * height are equal, else a pill.
+ */
 #define SYS_SCREEN_RADIUS_ROUND 0x7FFF
 
-/** @brief A text's font (SYS_SCREEN_PROP_FONT): the engine's fonts built into the image. Wire format: never renumber. */
+/**
+ * @brief A text's font (SYS_SCREEN_PROP_FONT): the engine's fonts built into the image. Wire format: never
+ * renumber.
+ */
 //#ref-enum @alias Font
 typedef enum sys_screen_font_e {
     SYS_SCREEN_FONT_12 = 0, //@alias 12 px @description Montserrat 12, a line of 15 px
@@ -93,9 +101,11 @@ typedef struct {
 } __attribute__((packed)) sys_screen_set_t;
 
 /**
- * @brief The byte size of property `prop`'s value as sys_screen_set takes it: 0 for a text, 1/2/4 for a single packed
- * little-endian number, 8 for RANGE (two i32). Any object's: whether a type has the property is sys_screen_set's to
- * say.
+ * @brief The byte size of property `prop`'s value as sys_screen_set takes it: 0 for a text, 1/2/4 for a single
+ * packed little-endian number, 8 for RANGE (two i32). Any object's: whether a type has the property is
+ * sys_screen_set's to say.
+ * @param[in] prop sys_screen_prop_e
+ * @param[out] out The value's size in bytes
  * @return false when `prop` is no sys_screen_prop_e
  */
 bool sys_screen_prop_size(uint8_t prop, uint8_t *out);
@@ -142,9 +152,9 @@ MUST_USE err_h sys_screen_set(uint8_t id, uint8_t prop, const void *data, uint32
 MUST_USE err_h sys_screen_show(uint8_t id);
 
 /**
- * @brief The screen on the display: the last one shown while it exists, else SYS_SCREEN_ID_NONE (none shown yet, or
- * the one shown removed: the display's own blank screen is back).
- * @param out Its ID
+ * @brief The screen on the display: the last one shown while it exists, else SYS_SCREEN_ID_NONE (none shown yet,
+ * or the one shown removed: the display's own blank screen is back).
+ * @param[out] out The ID of that screen
  * @return ERR_NULL_PTR, or NULL
  */
 MUST_USE err_h sys_screen_shown(sys_screen_id_t *out);

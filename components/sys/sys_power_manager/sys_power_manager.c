@@ -1,8 +1,9 @@
-/*
- * Optional runtime power manager: started lazily on board_timer by LAYOUT and stopped by STOP, runtime loads (RAIL /
- * RAIL_REMOVE / SYS_DEVICE_EV_REMOVED), automatic source detection + USB-PD + LiPo curve, 3-mode budget with
+/**
+ * @file sys_power_manager.c
+ * @brief Optional runtime power manager: started lazily on board_timer by LAYOUT and stopped by STOP, runtime loads
+ * (RAIL / RAIL_REMOVE / SYS_DEVICE_EV_REMOVED), automatic source detection + USB-PD + LiPo curve, 3-mode budget with
  * POWER_VREG clamping interceptor (emitting PWRM_EV_LIMIT_REACHED), and fault response matrix using unified
- * sys_power_kind_e event codes. See SYS_POWER_MANAGER.MD.
+ * sys_power_kind_e event codes. See sys_power_manager.md.
  */
 #include "sys_power_manager.h"
 
@@ -34,6 +35,7 @@ ERR_MODULE_DEFINE(MODULE_ID_PWRM, ERR_SYS_POWER_MANAGER_MAP)
 #define PD_SETTLE_MS      2000u
 #define PD_MATCH_MIN_MV   500u  // the input matches a request within a tenth of it, never closer than this
 
+/** @brief A rail's state as the manager has programmed it: its voltage, its current limits and whether it is on. */
 typedef struct {
   uint32_t set_mV;      // 0 until a voltage is set
   uint32_t user_mA;     // user current limit; 0 = automatic share
@@ -41,6 +43,7 @@ typedef struct {
   bool enabled;
 } rail_state_t;
 
+/** @brief A registered rail: its configuration, its state, the state before the last change (undo) and its responses. */
 typedef struct {
   sys_power_rail_t cfg;
   rail_state_t st;
@@ -48,17 +51,22 @@ typedef struct {
   uint8_t responses[SYS_POWER_KIND_COUNT];
 } rail_slot_t;
 
+/** @brief A USB-PD offer picked for a request: voltage and current (mV, mA) and its option type. */
 typedef struct {
   uint32_t mV, mA;
   uint8_t type;
 } offer_t;
 
+/** @brief The budget settings before LAYOUT starts the manager (what get_config answers while stopped). */
 static const sys_power_manager_cfg_t k_default_cfg = {
     .mode = SYS_POWER_BUDGET_STRICT, .soft_margin_pct = 20, .source = SYS_POWER_SOURCE_UNKNOWN};
-// Nothing is asked until the PD setting is given: a start's records give it right after LAYOUT, so the charger is never
-// asked for another profile before the project's.
+/**
+ * @brief The USB-PD setting before one is given: OFF, so nothing is asked of the charger. A start's records give it
+ * right after LAYOUT, so the charger is never asked for another profile before the project's.
+ */
 static const sys_power_pd_t k_default_pd = {.mode = SYS_POWER_PD_OFF, .voltage_mV = 0};
 
+/** @brief The board's response to each fault kind before a matrix is set, indexed by sys_power_kind_e. */
 static const uint8_t k_default_responses[SYS_POWER_KIND_COUNT] = {
     [SYS_POWER_KIND_OVP] = SYS_POWER_RESPONSE_DISABLE,
     [SYS_POWER_KIND_UVP] = SYS_POWER_RESPONSE_NOTIFY,
@@ -72,7 +80,7 @@ static const uint8_t k_default_responses[SYS_POWER_KIND_COUNT] = {
     [SYS_POWER_KIND_SOURCE_CHANGED] = SYS_POWER_RESPONSE_NOTIFY,
 };
 
-/* All manager state in one place, guarded by sys_pwrm_mutex. */
+/** @brief All manager state in one place, guarded by sys_pwrm_mutex. */
 static struct {
   bool running;
   sys_power_layout_t layout;
@@ -96,20 +104,59 @@ static struct {
 
 U_RECURSIVE_MUTEX_DEFINE(sys_pwrm_mutex);
 
+/** @brief The periodic tick's timer (board_timer), made at the first start. */
 static board_timer_t s_timer;
+/** @brief Whether the VREG interceptor is installed; it stays installed after a stop. */
 static bool s_interceptor_installed;
 
 /* ---- Helpers ---- */
 
+/**
+ * @brief Whether `id` names a device: below SYS_DEVICE_COUNT, so SYS_DEVICE_ID_NONE (0xFF) is not one.
+ * @param[in] id Device ID
+ * @return true for a device ID
+ */
 static bool has_device(uint16_t id) { return id < SYS_DEVICE_COUNT; }
+
+/**
+ * @brief Whether the budget is enforced: any mode but SYS_POWER_BUDGET_DISABLED (measure only).
+ * @return true when the limits apply
+ */
 static bool limits_active(void) { return s_pm.cfg.mode != SYS_POWER_BUDGET_DISABLED; }
+
+/**
+ * @brief Whether a rail takes an automatic share of the budget: on, with a voltage and no user current limit.
+ * @param[in] r The rail's state
+ * @return true for an automatic rail
+ */
 static bool is_auto(const rail_state_t* r) { return r->enabled && r->set_mV > 0 && r->user_mA == 0; }
+
+/**
+ * @brief Whether a rail's share is fixed by a user current limit: on, with a voltage and a limit.
+ * @param[in] r The rail's state
+ * @return true for a fixed rail
+ */
 static bool is_fixed(const rail_state_t* r) { return r->enabled && r->set_mV > 0 && r->user_mA > 0; }
+
+/**
+ * @brief Whether `op` is a VREG write that sets a rail's output: ENABLE, VOLTAGE or CURRENT.
+ * @param[in] op The op
+ * @return true for those three
+ */
 static bool is_vreg_set(uint16_t op) {
   return op == CONTRACT_VREG_OP_ENABLE || op == CONTRACT_VREG_OP_VOLTAGE || op == CONTRACT_VREG_OP_CURRENT;
 }
+/**
+ * @brief Whether the calling task holds sys_pwrm_mutex: the manager's own writes to a rail are not clamped again.
+ * @return true when the caller is the mutex's holder
+ */
 static bool is_own_call(void) { return xSemaphoreGetMutexHolder(sys_pwrm_mutex) == xTaskGetCurrentTaskHandle(); }
 
+/**
+ * @brief The index of the registered rail whose regulator is `id`.
+ * @param[in] id Regulator device ID
+ * @return The index, or -1 when no rail has it
+ */
 static int rail_index(uint16_t id) {
   for (uint8_t i = 0; i < s_pm.rail_count; i++) {
     if (s_pm.rails[i].cfg.vreg == id) return i;
@@ -117,28 +164,63 @@ static int rail_index(uint16_t id) {
   return -1;
 }
 
+/**
+ * @brief Whether `source` is the USB-PD sink the layout names.
+ * @param[in] source Device ID
+ * @return true when it is the layout's usb_pd device
+ */
 static bool is_pd_sink(uint16_t source) { return has_device(s_pm.layout.usb_pd) && s_pm.layout.usb_pd == source; }
 
+/**
+ * @brief Whether a device and channel are the given event source and channel.
+ * @param[in] dev     Device ID to compare (a real device)
+ * @param[in] ch      Channel to compare
+ * @param[in] source  Event source
+ * @param[in] channel Event channel
+ * @return true when both match
+ */
 static bool same_ch(uint8_t dev, uint8_t ch, uint16_t source, uint16_t channel) {
   return has_device(dev) && dev == source && ch == channel;
 }
 
+/**
+ * @brief The source power (mW) a load of `mV` and `mA` draws through its regulator, at the layout's efficiency.
+ * @param[in] mV Output voltage in mV
+ * @param[in] mA Output current in mA
+ * @return Input power in mW
+ */
 static uint32_t rail_input_mW(uint32_t mV, uint32_t mA) {
   return (uint32_t)(((uint64_t)mV * mA / 1000u) * 100u / s_pm.layout.vreg_efficiency_pct);
 }
 
+/**
+ * @brief The output current (mA) at `mV` that `avail_mW` of source power allows, capped at the layout's max_mA.
+ * @param[in] avail_mW Source power available in mW
+ * @param[in] mV       Output voltage in mV (0: the layout's max_mA)
+ * @return Current in mA
+ */
 static uint32_t mA_for_mW(uint32_t avail_mW, uint32_t mV) {
   if (mV == 0) return s_pm.layout.max_mA;
   const uint32_t mA = (uint32_t)((uint64_t)avail_mW * s_pm.layout.vreg_efficiency_pct / 100u * 1000u / mV);
   return mA > s_pm.layout.max_mA ? s_pm.layout.max_mA : mA;
 }
 
+/**
+ * @brief The output voltage (mV) at `mA` that `avail_mW` of source power allows, capped at the layout's max_mV.
+ * @param[in] avail_mW Source power available in mW
+ * @param[in] mA       Output current in mA (0: the layout's max_mV)
+ * @return Voltage in mV
+ */
 static uint32_t mV_for_mW(uint32_t avail_mW, uint32_t mA) {
   if (mA == 0) return s_pm.layout.max_mV;
   const uint32_t mV = (uint32_t)((uint64_t)avail_mW * s_pm.layout.vreg_efficiency_pct / 100u * 1000u / mA);
   return mV > s_pm.layout.max_mV ? s_pm.layout.max_mV : mV;
 }
 
+/**
+ * @brief The source power (mW) of the rails whose share is fixed by a user current limit.
+ * @return Power in mW
+ */
 static uint32_t fixed_mW(void) {
   uint32_t sum = 0;
   for (uint8_t i = 0; i < s_pm.rail_count; i++) {
@@ -147,6 +229,11 @@ static uint32_t fixed_mW(void) {
   return sum;
 }
 
+/**
+ * @brief The limit (mW) of a budget: the budget itself, or the budget plus the soft margin in MARGIN mode.
+ * @param[in] budget_mW The budget in mW
+ * @return The limit in mW
+ */
 static uint32_t limit_of(uint32_t budget_mW) {
   if (s_pm.cfg.mode == SYS_POWER_BUDGET_MARGIN) {
     return (uint32_t)((uint64_t)budget_mW * (100u + s_pm.cfg.soft_margin_pct) / 100u);
@@ -154,6 +241,14 @@ static uint32_t limit_of(uint32_t budget_mW) {
   return budget_mW;
 }
 
+/**
+ * @brief Writes a VREG op straight to a regulator, past the interceptor. ENABLE takes `value` as a flag, the others as
+ * the number.
+ * @param[in] id    Regulator device ID
+ * @param[in] op    CONTRACT_VREG_OP_ENABLE, _VOLTAGE or _CURRENT
+ * @param[in] value The value to write
+ * @return The error of the device write
+ */
 static err_h vreg_direct(uint16_t id, uint16_t op, uint32_t value) {
   if (op == CONTRACT_VREG_OP_ENABLE) {
     const vreg_enable_args_t a = {.enable = value != 0};
@@ -162,6 +257,9 @@ static err_h vreg_direct(uint16_t id, uint16_t op, uint32_t value) {
   return sys_device_write(id, op, &value, sizeof(value));
 }
 
+/**
+ * @brief Asks for a budget recompute: sets the flag and fires the timer at once, when the manager is running.
+ */
 static void wake(void) {
   U_RMUTEX_GUARD(sys_pwrm_mutex);
   if (!s_pm.running) return;
@@ -171,11 +269,23 @@ static void wake(void) {
 
 /* ---- Events and response matrix ---- */
 
+/**
+ * @brief The response to a fault kind for a target: the board's, or a rail's. NOTIFY while the limits are off.
+ * @param[in] kind   sys_power_kind_e
+ * @param[in] target BOARD_TARGET, or the index of a rail
+ * @return The sys_power_response_e
+ */
 static uint8_t response_of(uint8_t kind, int target) {
   if (!limits_active()) return SYS_POWER_RESPONSE_NOTIFY;
   return target == BOARD_TARGET ? s_pm.board_responses[kind] : s_pm.rails[target].responses[kind];
 }
 
+/**
+ * @brief Applies a fault's response to its target. SAFE_STATE enters the safe state (the rail's regulator, or the
+ * board); DISABLE suspends and RESET resets the target's rails (every rail for the board). NOTIFY does nothing here.
+ * @param[in] kind   sys_power_kind_e
+ * @param[in] target BOARD_TARGET, or the index of a rail
+ */
 static void apply_response(uint8_t kind, int target) {
   const uint8_t resp = response_of(kind, target);
   if (resp == SYS_POWER_RESPONSE_SAFE_STATE) {
@@ -193,23 +303,43 @@ static void apply_response(uint8_t kind, int target) {
   }
 }
 
+/* Applies the board's response to fault KIND, then publishes PWRM_EV_<NAME> from SYS_DEVICE_ID_NONE. */
 #define EMIT(KIND, NAME, ...)                                                          \
   do {                                                                                 \
     apply_response(SYS_POWER_KIND_##KIND, BOARD_TARGET);                               \
     err_report(SYS_EVENT_PUBLISH(PWRM_EV_##NAME, SYS_DEVICE_ID_NONE, 0, __VA_ARGS__)); \
   } while (0)
 
+/**
+ * @brief Publishes PWRM_EV_LIMIT_REACHED for a device whose request was clamped or refused.
+ * @param[in] device The device (a rail's regulator)
+ * @param[in] req_mW The requested power in mW
+ * @param[in] lim_mW The power left for it in mW
+ */
 static void emit_limit_reached(uint8_t device, uint32_t req_mW, uint32_t lim_mW) {
   err_report(SYS_EVENT_PUBLISH(PWRM_EV_LIMIT_REACHED, device, 0, .device = device, .requested_mW = req_mW,
                                .limit_mW = lim_mW));
 }
 
+/**
+ * @brief Refuses a request that does not fit: publishes LIMIT_REACHED and returns ERR_PWRM_BUDGET_EXCEEDED.
+ * @param[in] id       The device
+ * @param[in] req_mW   The requested power in mW
+ * @param[in] avail_mW The power available in mW
+ * @return ERR_PWRM_BUDGET_EXCEEDED{id, requested_mW, available_mW}
+ */
 static err_h fail_budget(uint8_t id, uint32_t req_mW, uint32_t avail_mW) {
   emit_limit_reached(id, req_mW, avail_mW);
   return ERR_NEW(ERR_PWRM_BUDGET_EXCEEDED, .id = id, .requested_mW = req_mW, .available_mW = avail_mW);
 }
 
-/* Queued listener for VREG and PMON events: EVT_CODE(tag) maps directly to sys_power_kind_e. */
+/**
+ * @brief Queued listener for VREG and PMON events. The code is a sys_power_kind_e (EVT_CODE(tag)); the fault is answered
+ * for the rail or the board the source belongs to. A source that is neither is ignored.
+ * @param[in] ev  The event: its source, channel, code and an int32 payload
+ * @param[in] ctx Unused
+ * @return NULL
+ */
 static err_h on_event(const sys_event_t* ev, void* ctx) {
   (void)ctx;
   const uint16_t kind = EVT_CODE(ev->key.tag);
@@ -238,8 +368,13 @@ static err_h on_event(const sys_event_t* ev, void* ctx) {
   return NULL;
 }
 
-/* The USB-PD sink has new offers (a charger attached or swapped): the profile is asked of it again at once, also when
- * the new offer looks like the old one. */
+/**
+ * @brief The USB-PD sink has new offers (a charger attached or swapped): the profile is asked of it again at once, also
+ * when the new offer looks like the old one.
+ * @param[in] ev  The event: its source is the sink
+ * @param[in] ctx Unused
+ * @return NULL
+ */
 static err_h on_pd_options(const sys_event_t* ev, void* ctx) {
   (void)ctx;
   U_RMUTEX_GUARD(sys_pwrm_mutex);
@@ -250,6 +385,10 @@ static err_h on_pd_options(const sys_event_t* ev, void* ctx) {
   return NULL;
 }
 
+/**
+ * @brief Drops the rail at `idx`, keeping the others in order, and asks for a budget recompute.
+ * @param[in] idx Index of the rail (rail_index)
+ */
 static void remove_rail_at(int idx) {
   if (idx < s_pm.rail_count - 1) {
     memmove(&s_pm.rails[idx], &s_pm.rails[idx + 1], (size_t)(s_pm.rail_count - 1 - idx) * sizeof(s_pm.rails[0]));
@@ -258,6 +397,12 @@ static void remove_rail_at(int idx) {
   s_pm.recompute = true;
 }
 
+/**
+ * @brief A device was removed: when it is a rail's regulator, the rail is dropped and the budget recomputed.
+ * @param[in] ev  The event: its source is the removed device
+ * @param[in] ctx Unused
+ * @return NULL
+ */
 static err_h on_device_removed(const sys_event_t* ev, void* ctx) {
   (void)ctx;
   bool removed = false;
@@ -277,9 +422,15 @@ static err_h on_device_removed(const sys_event_t* ev, void* ctx) {
 
 static err_h rebalance(void);
 
-/* A RESET leaves a device at its create state. Inline, so no write that comes after the reset's call meets the old
- * state: a rail is forgotten (off, nothing set) and its share goes to the others at once; the input monitor has lost
- * its alerts, which the task programs again. A sweep's RESET (source SYS_DEVICE_ID_NONE) is every device's. */
+/**
+ * @brief A device reset (SYS_DEVICE_EV_RESET), run inline so that no write after the reset's call meets the old state.
+ * The device is back at its create state: a rail is forgotten (off, nothing set) and its share goes to the others at
+ * once; the input monitor has lost its alerts, which the next tick programs again. A sweep's reset (source
+ * SYS_DEVICE_ID_NONE) is every device's.
+ * @param[in] ev  The event: its source is the reset device
+ * @param[in] ctx Unused
+ * @return NULL, or the error of the rebalance
+ */
 static err_h on_device_reset(const sys_event_t* ev, void* ctx) {
   (void)ctx;
   U_RMUTEX_GUARD(sys_pwrm_mutex);
@@ -298,6 +449,12 @@ static err_h on_device_reset(const sys_event_t* ev, void* ctx) {
   return forgot ? rebalance() : NULL;
 }
 
+/**
+ * @brief Shares the budget: the rails with an automatic share get what the budget leaves after the reserve and the
+ * fixed rails, each capped at its share; a rail whose share is zero is starved. Sets status.allocated_mW.
+ * @return The first error: ERR_PWRM_BUDGET_EXCEEDED for a rail whose share is below its min_mA (it keeps its applied
+ *         limit), or the first failed device write; NULL otherwise
+ */
 static err_h rebalance(void) {
   s_pm.starved = false;
   const uint32_t limit = limit_of(s_pm.status.budget_mW);
@@ -337,6 +494,17 @@ static err_h rebalance(void) {
   return err;
 }
 
+/**
+ * @brief Records a rail's next state, the previous one kept as `undo`, and rebalances when the rail grows. On an error
+ * the previous state is put back.
+ * @param[in]  i           Rail index
+ * @param[in]  next        The new state
+ * @param[in]  grows       Whether the new state needs more budget
+ * @param[out] out         The reply, when `rewrite` is set
+ * @param[in]  rewrite_val The value the reply carries
+ * @param[in]  rewrite     Whether the reply carries `rewrite_val`
+ * @return NULL, or the first error
+ */
 static err_h commit_rail(int i, rail_state_t next, bool grows, cmd_out_t* out, uint32_t rewrite_val, bool rewrite) {
   const rail_state_t prev = s_pm.rails[i].st;
   s_pm.rails[i].undo = prev;
@@ -350,7 +518,17 @@ static err_h commit_rail(int i, rail_state_t next, bool grows, cmd_out_t* out, u
   return err;
 }
 
-/* Clamps ENABLE / VOLTAGE / CURRENT writes of registered rails to the active budget and emits LIMIT_REACHED. */
+/**
+ * @brief The interceptor's first stage for the regulator writes: clamps ENABLE / VOLTAGE / CURRENT writes of registered
+ * rails to the active budget and emits LIMIT_REACHED. A write that cannot fit is refused. With the limits off the write
+ * passes unchanged and the rail's state is recorded. The manager's own writes pass as they are.
+ * @param[in]  id  The regulator's device ID
+ * @param[in]  dir cmd_dir_e: only a write is clamped
+ * @param[in]  op  The VREG op
+ * @param[in]  in  The caller's payload
+ * @param[out] out The value the device gets, when it is clamped (its `len` set); left empty to pass `in` on
+ * @return NULL to run the write, or the refusal
+ */
 static err_h vreg_take(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_out_t* out) {
   if (!s_pm.running || dir != CMD_DIR_WRITE || !is_vreg_set(op) || is_own_call()) return NULL;
   U_RMUTEX_GUARD(sys_pwrm_mutex);
@@ -452,6 +630,15 @@ static err_h vreg_take(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t in, cmd_ou
   return commit_rail(i, next, target_mA > prev.applied_mA, out, target_mA, target_mA != value);
 }
 
+/**
+ * @brief The interceptor's second stage for the regulator writes: when the device refused the write, the rail's state
+ * goes back to its `undo` copy and the budget is recomputed.
+ * @param[in] id     The regulator's device ID
+ * @param[in] dir    cmd_dir_e
+ * @param[in] op     The VREG op
+ * @param[in] passed The payload the device got (unused)
+ * @param[in] err    The device's error; NULL: nothing to undo
+ */
 static void vreg_settle(uint8_t id, uint8_t dir, uint16_t op, cmd_in_t passed, err_h err) {
   (void)passed;
   if (err == NULL || !s_pm.running || dir != CMD_DIR_WRITE || !is_vreg_set(op) || is_own_call()) return;

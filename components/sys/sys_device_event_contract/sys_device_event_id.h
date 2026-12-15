@@ -1,3 +1,8 @@
+/**
+ * @file sys_device_event_id.h
+ * @brief The module ID of the device event contract (MODULE_ID_EVENT), declared in module_id.h.
+ */
+
 #pragma once
 
 #include "module_id.h"

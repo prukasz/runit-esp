@@ -1,6 +1,9 @@
+/**
+ * @file sys_ble_internal.h
+ * @brief The state and the calls shared by the sources of sys_ble (not for the other modules): the registry (sys_ble.c),
+ *        NimBLE (sys_ble_stack.c), the central link (sys_ble_central.c) and the router.
+ */
 #pragma once
-
-/* Shared by the sources of sys_ble: the registry (sys_ble.c), NimBLE (sys_ble_stack.c) and the router. */
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/ringbuf.h"
@@ -9,7 +12,7 @@
 #include "sys_ble.h"
 #include "sys_ble_router.h"
 
-/** A frame being joined from its packets (a framed characteristic the peer writes). */
+/** @brief A frame being joined from its packets (a framed characteristic the peer writes). */
 typedef struct {
   uint8_t buf[CMD_FRAME_MAX];
   uint32_t len;
@@ -17,6 +20,7 @@ typedef struct {
   bool active;       // inside a frame
 } ble_frag_t;
 
+/** @brief A characteristic of the table: its UUID, flags, TX buffer, hook and state. */
 typedef struct ble_char {
   uint16_t uuid;
   uint8_t flags;          // SYS_BLE_CHR_*
@@ -34,6 +38,7 @@ typedef struct ble_char {
   struct ble_char* next;
 } ble_char_t;
 
+/** @brief A service of the table: its UUID, its characteristics and its state. */
 typedef struct ble_svc {
   uint16_t uuid;
   bool primary;
@@ -46,6 +51,7 @@ typedef struct ble_svc {
   struct ble_svc* next;
 } ble_svc_t;
 
+/** @brief The registry's state: the services, the client connection and the pending apply. */
 typedef struct {
   ble_svc_t* services;
   bool connected;
@@ -57,51 +63,194 @@ typedef struct {
   TickType_t mute_until;   // then the BLE task drops it (CONFIG_SYS_BLE_FIRST_WRITE_MS)
 } ble_t;
 
+/** @brief The registry's state (sys_ble.c). Guarded by g_ble_lock. */
 extern ble_t g_ble;
-extern SemaphoreHandle_t g_ble_lock;   // the registry and g_ble; released around NimBLE calls that wait on the host
-extern SemaphoreHandle_t g_ble_calls;  // held while a hook is called, taken before g_ble_lock
-extern SemaphoreHandle_t g_ble_wake;   // wakes the BLE task
+/** @brief Guards g_ble and the registry; released around NimBLE calls that wait on the host (sys_ble.c). */
+extern SemaphoreHandle_t g_ble_lock;
+/** @brief Held while a hook is called; taken before g_ble_lock (sys_ble.c). */
+extern SemaphoreHandle_t g_ble_calls;
+/** @brief Wakes the BLE task (sys_ble.c). */
+extern SemaphoreHandle_t g_ble_wake;
 
 /* sys_ble.c: the router's reads and shared helpers */
+
+/**
+ * @brief The link's state for the STATUS answer: whether a client is connected, and the MTU.
+ * @param[out] out The state
+ * @return NULL.
+ */
 MUST_USE err_h sys_ble_status(sys_ble_status_t* out);
-/** The LIST answer (sys_ble_router.h). */
+
+/**
+ * @brief The LIST answer: the services and their characteristics in the staged table (sys_ble_router.h).
+ * @param[in,out] out The answer; the rows are appended to it
+ * @return NULL, or the error of the append.
+ */
 MUST_USE err_h sys_ble_list(cmd_out_t* out);
-/** Reassembles one fragment of a framed characteristic into `rx`; returns full frame length on LAST, else 0. */
+
+/**
+ * @brief Reassembles one packet of a framed characteristic into `rx`.
+ * @param[in,out] rx   The frame being joined
+ * @param[in]     uuid The characteristic UUID, for a report
+ * @param[in]     data The packet: its header byte, then its bytes
+ * @param[in]     len  The packet's length in bytes, header included
+ * @return The frame's full length on its last packet, else 0.
+ */
 uint32_t sys_ble_frag_rx(ble_frag_t* rx, uint16_t uuid, const uint8_t* data, uint32_t len);
-/** Wakes the BLE task. */
+
+/** @brief Wakes the BLE task. */
 void sys_ble_wake(void);
 
 /* sys_ble_central.c: central link and scan */
+
+/**
+ * @brief NimBLE is ready: records the own address type and the advertised service, and arms the central link's
+ * reconnect when a link is wanted.
+ * @param[in] own_addr_type The own address type (BLE_OWN_ADDR_*)
+ * @param[in] adv_service   The service UUID the board advertises
+ */
 void sys_ble_central_on_sync(uint8_t own_addr_type, uint16_t adv_service);
+
+/**
+ * @brief The ticks until the central link's next step is due, for the BLE task's wait.
+ * @return portMAX_DELAY when nothing is due, 0 when it is due now, else the ticks left.
+ */
 TickType_t sys_ble_central_wait(void);
+
+/** @brief Runs the central link's step on the BLE task: starts a due (re)connect, then sends the queued frames. */
 void sys_ble_central_step(void);
+
+/**
+ * @brief Starts a scan for boards with the service (sys_ble_scan_read gives the result). Cancels a connect attempt in
+ * progress; the link is wanted again when the scan ends.
+ * @param[in] duration_ms The scan's length; 0 = the default, above the maximum = the maximum
+ * @return ERR_BLE_STACK when the board is not synced or NimBLE refuses the scan.
+ */
 MUST_USE err_h sys_ble_scan_start(uint16_t duration_ms);
+
+/**
+ * @brief The scan's answer: whether it runs, and the boards it found (one row each: address type, address, signal,
+ * name).
+ * @param[out] out The answer, appended to
+ * @return NULL, or the error of the append.
+ */
 MUST_USE err_h sys_ble_scan_read(cmd_out_t* out);
 
 /* sys_ble.c: NimBLE's events (host task) */
+
+/**
+ * @brief A client connected: records the connection, its MTU, and the first-write window (the board drops a client
+ * that writes nothing in time). Tells the hooks it is up.
+ * @param[in] conn The connection handle
+ * @param[in] mtu  The MTU of the link
+ */
 void sys_ble_on_connect(uint16_t conn, uint16_t mtu);
+
+/** @brief The client left: drops its subscriptions, buffers and half-joined frames; tells the hooks it is down. */
 void sys_ble_on_disconnect(void);
+
+/**
+ * @brief The MTU of the link changed.
+ * @param[in] mtu The new MTU
+ */
 void sys_ble_on_mtu(uint16_t mtu);
+
+/**
+ * @brief A client subscribed to, or unsubscribed from, a characteristic's notifications or indications.
+ * @param[in] val_handle  The characteristic's value handle
+ * @param[in] subscribed  true when the client takes its notifications or indications now
+ */
 void sys_ble_on_subscribe(uint16_t val_handle, bool subscribed);
-/** A peer's write: an ATT error code, 0 when taken. */
+
+/**
+ * @brief A peer's write: its bytes go to the characteristic's hook (a framed one is joined first). Runs on the host task.
+ * @param[in] c    The characteristic
+ * @param[in] data The written bytes
+ * @param[in] len  Their length
+ * @return 0 when the write was taken, else an ATT error code.
+ */
 int sys_ble_on_write(ble_char_t* c, const uint8_t* data, uint32_t len);
-/** The BLE task's loop. */
+
+/**
+ * @brief The BLE task's loop: applies the staged table, drops a silent client, sends the queued items and steps the
+ * central link. Never returns.
+ * @param[in] arg Unused
+ */
 void sys_ble_task(void* arg);
 
 /* sys_ble_stack.c: the start in three steps (the host does not run until the third: no lock order to keep) */
+
+/**
+ * @brief Starts NimBLE's controller and host init, with the GAP and GATT services and the name of the board.
+ * @param[in] adv_service The service UUID the advertisement carries
+ * @return ERR_BLE_STACK when NimBLE refuses the init or the name, or the event subscription's error.
+ */
 MUST_USE err_h sys_ble_stack_init(uint16_t adv_service);
+
+/**
+ * @brief Adds the staged services to NimBLE before the host runs (boot only).
+ * @param[in] svcs The zero-terminated definitions of one service
+ * @return ERR_BLE_STACK when NimBLE refuses them.
+ */
 MUST_USE err_h sys_ble_stack_add_boot(struct ble_gatt_svc_def* svcs);
+
+/** @brief Starts the NimBLE host task. */
 MUST_USE err_h sys_ble_stack_run(void);
-/** On failure the partial definition stays in `def`: sys_ble_free_defs frees it. */
+
+/**
+ * @brief Fills a NimBLE service definition from a staged service: its UUID, its characteristics and, for a named one, its
+ * user description. On failure the partial definition stays in `def`: sys_ble_free_defs frees it.
+ * @param[out] def The service definition: the first entry of a zeroed 2-entry array (the second ends it)
+ * @param[in]  s   The staged service
+ * @return NULL, or ERR_NO_MEM (wrapped by ERR_BLE_UUID) when out of memory.
+ */
 MUST_USE err_h sys_ble_compile(struct ble_gatt_svc_def* def, ble_svc_t* s);
+
+/**
+ * @brief Frees a NimBLE definition made by sys_ble_compile.
+ * @param[in] svcs The zero-terminated definitions; NULL is accepted
+ */
 void sys_ble_free_defs(struct ble_gatt_svc_def* svcs);
+
+/**
+ * @brief Adds a service to NimBLE at run time.
+ * @param[in] uuid The service UUID
+ * @param[in] svcs The definitions (sys_ble_compile)
+ * @return ERR_BLE_GATT when NimBLE refuses it.
+ */
 MUST_USE err_h sys_ble_stack_add(uint16_t uuid, struct ble_gatt_svc_def* svcs);
+
+/**
+ * @brief Deletes a service from NimBLE.
+ * @param[in] uuid The service UUID
+ * @return ERR_BLE_GATT when NimBLE refuses it.
+ */
 MUST_USE err_h sys_ble_stack_delete(uint16_t uuid);
-/** One notification / indication: NimBLE's code (BLE_HS_ENOMEM: try again). */
+
+/**
+ * @brief One notification / indication: NimBLE's code (BLE_HS_ENOMEM: try again).
+ * @param[in] conn       The connection handle
+ * @param[in] val_handle The characteristic's value handle
+ * @param[in] data       The packet
+ * @param[in] len        Its length in bytes
+ * @param[in] indicate   true for an indication, false for a notification
+ * @return NimBLE's return code; 0 on success.
+ */
 int sys_ble_stack_notify(uint16_t conn, uint16_t val_handle, const uint8_t* data, uint32_t len, bool indicate);
-/** Ends the connection from this side (the remote user ended it); NimBLE's code. */
+
+/**
+ * @brief Ends the connection from this side (the remote user ended it).
+ * @param[in] conn The connection handle
+ * @return NimBLE's return code.
+ */
 int sys_ble_stack_terminate(uint16_t conn);
 
+/**
+ * @brief Returns ERR_NO_MEM from the calling function (wrapped by ERR_BLE_UUID) when `cond` is false.
+ * @param cond  The condition that must hold
+ * @param uuid_ The UUID for the error context
+ * @param size_ The size that was asked for, in bytes
+ */
 #define SYS_BLE_CHECK_MEM(cond, uuid_, size_)                                                           \
   do {                                                                                                  \
     if (!(cond)) {                                                                                      \

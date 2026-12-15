@@ -17,7 +17,14 @@
 
 _Static_assert(CONFIG_ERRORS_RECORD_REQ_MAX < ERR_RECORD_REQ_CUT, "ERRORS_RECORD_REQ_MAX must fit 7 bits");
 
-// The record of a chain: of a command (cmd), else internal.
+/**
+ * @brief Encodes a chain as a record: of a command when `cmd` is given, else an internal error's.
+ * @param cmd    The command, or NULL for an internal error.
+ * @param chain  The chain, outermost node first. Borrowed.
+ * @param buf    The record's buffer.
+ * @param cap    Bytes in buf.
+ * @return Bytes written; 0 when buf is NULL or cap is too small for the header.
+ */
 static uint32_t record(const cmd_req_t* cmd, err_h chain, uint8_t* buf, uint32_t cap) {
   // The header and the chain count.
   const uint32_t header = cmd == NULL ? RECORD_INTERNAL_HDR : RECORD_COMMAND_HDR;

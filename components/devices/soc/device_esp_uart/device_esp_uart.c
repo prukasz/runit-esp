@@ -1,9 +1,12 @@
-/*
- * The ESP's UART controller as a device, type 0x004D: implements the UART contract (sys_uart_contract.h) on
- * esp_driver_uart. Portable across ESP32 and ESP32-S3 via SOC_UART_NUM. A port is made by CREATE with any controller,
- * mode, rate and pins (a way to another board, a port for a device, a raw port the app reads); its struct (the
- * registry's, on the heap), its rings and its two tasks live as long as it does. Its reader is one at a time
- * (sys_uart_contract.h); its TX queue is the line's (sys_uart_codec.h).
+/**
+ * @file device_esp_uart.c
+ * @brief The ESP's UART controller as a device, type 0x004D: implements the UART contract (sys_uart_contract.h) on
+ * esp_driver_uart (device_esp_uart.md).
+ *
+ * Portable across ESP32 and ESP32-S3 via SOC_UART_NUM. A port is made by CREATE with any controller, mode, rate and pins
+ * (a way to another board, a port for a device, a raw port the app reads); its struct (the registry's, on the heap), its
+ * rings and its two tasks live as long as it does. Its reader is one at a time (sys_uart_contract.h); its TX queue is the
+ * line's (sys_uart_codec.h).
  */
 
 #include <string.h>
@@ -38,6 +41,7 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(esp_uart_cfg_t) == 16, "esp_uart_cfg_t size");
 
+/** @brief One UART port: the controller, its line settings, its tasks and its rings (the SYS_DEVICE_CTX). */
 typedef struct {
   uint8_t id;
   uart_port_t uart;
@@ -73,13 +77,23 @@ typedef struct {
 
 #define SYS_DEVICE_CTX port_t
 
+/**
+ * @brief Whether a reader holds the port: a C hook, a subscriber, or a RECEIVE / TRANSACT under way. Needs the lock held.
+ * @param c The port.
+ * @return true when a reader holds it.
+ */
 static bool has_reader(const port_t* c) {
   return c->cb != NULL || c->owner != SYS_DEVICE_ID_NONE || c->reading;
 }
 
+/** @brief The error of a port already held: its ID, and the owner that holds it. */
 #define IN_USE(c) ERR_NEW(ERR_UART_IN_USE, .port = (c)->id, .owner = (c)->owner)
 
-// Under the lock: what came in so far is dropped, here and at the RX task.
+/**
+ * @brief Drops what came in so far: the driver's input and the RECEIVE ring. Needs the lock held. Bumps the flush count, so
+ * the RX task drops the message it was assembling.
+ * @param c The port.
+ */
 static void flush_rx(port_t* c) {
   c->flush_seq++;
   (void)uart_flush_input(c->uart);
@@ -90,8 +104,13 @@ static void flush_rx(port_t* c) {
  * RX task: the driver's events -> one message -> the reader, or the RECEIVE ring
  * ------------------------------------------------------------------------- */
 
-// One whole message in c->rx.data. `seq`: the task's count of flushes; one since: the message is from before it.
-// A hook is called under the lock: once RX_HOOK lets go, it is never called again. A subscriber after it.
+/**
+ * @brief Delivers one whole message in c->rx.data: to the C hook under the lock, to the RECEIVE ring, or to the subscriber
+ * after the lock is let go. A hook is called under the lock: once RX_HOOK lets go, it is never called again.
+ * @param c The port.
+ * @param len The message length, in bytes.
+ * @param[in,out] seq The RX task's count of flushes. A message assembled before a flush is dropped.
+ */
 static void deliver(port_t* c, uint32_t len, uint32_t* seq) {
   if (len == 0) {
     return;
@@ -124,8 +143,18 @@ static void deliver(port_t* c, uint32_t len, uint32_t* seq) {
   }
 }
 
-/* FRAMED: a candidate ends at 0x00 (one longer than any frame is dropped there); RAW_LINE: a line at '\n' (a '\r'
- * before it goes); RAW and RAW_LINE: CMD_FRAME_MAX bytes are a message too. */
+/**
+ * @brief Feeds received bytes into the message being assembled, delivering each message as it completes.
+ *
+ * FRAMED: a candidate ends at 0x00 (one longer than any frame is dropped there). RAW_LINE: a line ends at '\n' (a '\r'
+ * before it is removed). RAW and RAW_LINE: CMD_FRAME_MAX bytes are a message too.
+ * @param c The port.
+ * @param buf The bytes.
+ * @param n The number of bytes.
+ * @param[in,out] len The length of the message being assembled.
+ * @param[in,out] skip Set while the bytes up to the next 0x00 are dropped (FRAMED, after an overflow or too long).
+ * @param[in,out] seq The RX task's count of flushes, see deliver().
+ */
 static void feed(port_t* c, const uint8_t* buf, int n, uint32_t* len, bool* skip, uint32_t* seq) {
   const bool framed = c->mode == SYS_UART_MODE_FRAMED;
   for (int i = 0; i < n; i++) {
@@ -149,6 +178,11 @@ static void feed(port_t* c, const uint8_t* buf, int n, uint32_t* len, bool* skip
   }
 }
 
+/**
+ * @brief The RX task: takes the driver's events and assembles the bytes into messages. On a FIFO overflow or a full buffer it
+ * flushes, and under FRAMED it skips to the next 0x00. Ends when `stopping` is set, giving `exited`.
+ * @param arg The port (port_t*).
+ */
 static void rx_task(void* arg) {
   port_t* c = arg;
   uint32_t len = 0;  // the message being assembled
@@ -189,6 +223,10 @@ static void rx_task(void* arg) {
  * TX task: the queue's next frame onto the line
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief The TX task: sends the queue's next frame onto the line, in slices, until `stopping` is set. Ends by giving `exited`.
+ * @param arg The port (port_t*).
+ */
 static void tx_task(void* arg) {
   port_t* c = arg;
   while (!c->stopping) {
@@ -207,6 +245,14 @@ static void tx_task(void* arg) {
   vTaskDelete(NULL);
 }
 
+/**
+ * @brief Queues one frame for the TX task.
+ * @param c The port.
+ * @param frame The bytes, 1..CMD_FRAME_MAX.
+ * @param wait_ms How long to wait for room in the queue (0: do not wait), at most SYS_UART_WAIT_MAX_MS.
+ * @param flags The frame's queue flags (CMD_SEND_*, see sys_uart_txq_push).
+ * @return NULL, ERR_BAD_ARG for a bad frame or wait, or ERR_UART_BUSY when the queue has no room.
+ */
 static err_h send(port_t* c, cmd_in_t frame, uint16_t wait_ms, uint8_t flags) {
   ERR_CHECK(frame.len > 0 && frame.len <= CMD_FRAME_MAX && wait_ms <= SYS_UART_WAIT_MAX_MS, ERR_BAD_ARG);
   const TickType_t wait = wait_ms == 0 ? 0 : MSEC(wait_ms);
@@ -218,15 +264,33 @@ static err_h send(port_t* c, cmd_in_t frame, uint16_t wait_ms, uint8_t flags) {
  * Contract operations (CONTRACT_UART)
  * ------------------------------------------------------------------------- */
 
+/**
+ * @brief CONTRACT_UART OP_INFO (read): the port's mode, baud rate, parity and stop bits.
+ * @param c The port.
+ * @param out The reply buffer.
+ * @return The cmd_reply result.
+ */
 OP_DECLARE_READ(CONTRACT_UART, OP_INFO) {
   const sys_uart_info_t info = {.mode = c->mode, .baud = c->baud, .parity = c->parity, .stop_bits = c->stop_bits};
   return cmd_reply(out, &info, sizeof(info));
 }
 
+/**
+ * @brief CONTRACT_UART OP_BAUD (read): the current baud rate.
+ * @param c The port.
+ * @param out The reply buffer.
+ * @return The cmd_reply result.
+ */
 OP_DECLARE_READ(CONTRACT_UART, OP_BAUD) {
   return cmd_reply(out, &c->baud, sizeof(c->baud));
 }
 
+/**
+ * @brief CONTRACT_UART OP_BAUD (write): sets the baud rate, after the TX line is idle (waits up to 100 ms).
+ * @param c The port.
+ * @param args The baud rate, SYS_UART_BAUD_MIN..SYS_UART_BAUD_MAX.
+ * @return NULL, ERR_UART_BAD_BAUD for a rate out of range, or the driver error.
+ */
 OP_DECLARE_WRITE(CONTRACT_UART, OP_BAUD) {
   ERR_CHECK(*args >= SYS_UART_BAUD_MIN && *args <= SYS_UART_BAUD_MAX, ERR_UART_BAD_BAUD, .baud = *args);
   (void)uart_wait_tx_done(c->uart, MSEC(100));
@@ -235,7 +299,15 @@ OP_DECLARE_WRITE(CONTRACT_UART, OP_BAUD) {
   return NULL;
 }
 
-// Refused on a port a subscriber holds (but for it), and on a FRAMED one a hook holds: raw bytes would break frames.
+/**
+ * @brief CONTRACT_UART OP_SEND (write, tail): queues a raw frame, given as the tail. Refused on a port a subscriber holds
+ * (unless the caller is that subscriber), and on a FRAMED port a hook holds: raw bytes would break frames.
+ * @param c The port.
+ * @param args The wait and the flags.
+ * @param tail The frame bytes.
+ * @param tail_len Their length.
+ * @return NULL, ERR_UART_IN_USE, or the error of send().
+ */
 OP_DECLARE_WRITE_TAIL(CONTRACT_UART, OP_SEND) {
   const bool held = c->owner != SYS_DEVICE_ID_NONE ? c->owner != sys_device_caller()
                                                    : c->cb != NULL && c->mode == SYS_UART_MODE_FRAMED;
@@ -243,11 +315,25 @@ OP_DECLARE_WRITE_TAIL(CONTRACT_UART, OP_SEND) {
   return send(c, (cmd_in_t){tail, tail_len}, args->wait_ms, args->flags);
 }
 
+/**
+ * @brief CONTRACT_UART OP_SEND_FRAME (write): queues the frame given in the args, see send().
+ * @param c The port.
+ * @param args The frame, the wait and the flags.
+ * @return NULL, or the error of send().
+ */
 OP_DECLARE_WRITE(CONTRACT_UART, OP_SEND_FRAME) {
   return send(c, args->frame, args->wait_ms, args->flags);
 }
 
-// RECEIVE (`tx` empty) and TRANSACT: the caller the port's reader for the call; TRANSACT flushes, sends, then reads.
+/**
+ * @brief RECEIVE (`tx` empty) and TRANSACT (`tx` set): makes the caller the port's reader for the call. TRANSACT flushes,
+ * sends, then reads. Waits up to `wait_ms` for a message; when none comes, the answer is empty.
+ * @param c The port.
+ * @param tx The frame to send first (empty for RECEIVE).
+ * @param wait_ms How long to wait for the message, at most SYS_UART_WAIT_MAX_MS.
+ * @param[out] out The reply buffer.
+ * @return NULL, ERR_UART_IN_USE when a reader holds the port, ERR_BAD_ARG, or the error of send() or the reply.
+ */
 static err_h read_one(port_t* c, cmd_in_t tx, uint16_t wait_ms, cmd_out_t* out) {
   ERR_CHECK(wait_ms <= SYS_UART_WAIT_MAX_MS, ERR_BAD_ARG);
   bool busy;
@@ -278,15 +364,36 @@ static err_h read_one(port_t* c, cmd_in_t tx, uint16_t wait_ms, cmd_out_t* out) 
   return err;
 }
 
+/**
+ * @brief CONTRACT_UART OP_RECEIVE (read): waits for the next message, see read_one().
+ * @param c The port.
+ * @param args The wait.
+ * @param out The reply buffer.
+ * @return The read_one() result.
+ */
 OP_DECLARE_READ(CONTRACT_UART, OP_RECEIVE) {
   return read_one(c, (cmd_in_t){0}, args->wait_ms, out);
 }
 
+/**
+ * @brief CONTRACT_UART OP_TRANSACT (write, tail): sends the tail as a frame, then waits for the answer, see read_one().
+ * @param c The port.
+ * @param args The wait.
+ * @param tail The frame to send; it must not be empty.
+ * @param tail_len Its length.
+ * @param out The reply buffer.
+ * @return The read_one() result, or ERR_BAD_ARG for an empty frame.
+ */
 OP_DECLARE_WRITE_TAIL(CONTRACT_UART, OP_TRANSACT) {
   ERR_CHECK(tail_len > 0, ERR_BAD_ARG);
   return read_one(c, (cmd_in_t){tail, tail_len}, args->wait_ms, out);
 }
 
+/**
+ * @brief CONTRACT_UART OP_FLUSH (write): drops what came in so far, unless a reader holds the port.
+ * @param c The port.
+ * @return NULL, or ERR_UART_IN_USE.
+ */
 OP_DECLARE_WRITE(CONTRACT_UART, OP_FLUSH) {
   bool busy;
   {
@@ -300,7 +407,13 @@ OP_DECLARE_WRITE(CONTRACT_UART, OP_FLUSH) {
   return NULL;
 }
 
-// The caller (a device, in its create()) the reader: each message to its own op. `op` 0: it lets go.
+/**
+ * @brief CONTRACT_UART OP_SUBSCRIBE (write): the calling device (in its create()) becomes the port's reader: each message
+ * goes to its own op. `op` 0: the caller lets go.
+ * @param c The port.
+ * @param args The op to deliver to; 0 to let go.
+ * @return NULL, ERR_BAD_ARG when there is no calling device, or ERR_UART_IN_USE.
+ */
 OP_DECLARE_WRITE(CONTRACT_UART, OP_SUBSCRIBE) {
   const uint8_t caller = sys_device_caller();
   ERR_CHECK(caller != SYS_DEVICE_ID_NONE, ERR_BAD_ARG);
@@ -321,7 +434,13 @@ OP_DECLARE_WRITE(CONTRACT_UART, OP_SUBSCRIBE) {
   return NULL;
 }
 
-// A C reader (a provider adapter). `cb` NULL: the hook with this `ctx` lets go.
+/**
+ * @brief CONTRACT_UART OP_RX_HOOK (write): a C reader (a provider adapter) takes the port, and each message goes to its
+ * callback. `cb` NULL: the hook with this `ctx` lets go.
+ * @param c The port.
+ * @param args The callback and its context.
+ * @return NULL, or ERR_UART_IN_USE.
+ */
 OP_DECLARE_WRITE(CONTRACT_UART, OP_RX_HOOK) {
   bool busy;
   {
@@ -339,6 +458,12 @@ OP_DECLARE_WRITE(CONTRACT_UART, OP_RX_HOOK) {
   return NULL;
 }
 
+/**
+ * @brief CONTRACT_SYS_DEVICE OP_RESET (write): back to the baud rate of CREATE, with the TX queue cleared and the received
+ * input dropped.
+ * @param c The port.
+ * @return NULL, or the driver error.
+ */
 OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
   (void)uart_wait_tx_done(c->uart, MSEC(100));
   ERR_TRY(ERR_ESP(uart_set_baudrate(c->uart, c->init_baud)));
@@ -353,17 +478,30 @@ OP_DECLARE_WRITE(CONTRACT_SYS_DEVICE, OP_RESET) {
  * Create and release
  * ------------------------------------------------------------------------- */
 
-// A port has no outputs to make safe: suspended (the safe state), it keeps carrying a session's frames.
+/**
+ * @brief Suspend hook: a port has no outputs to make safe, so it keeps carrying a session's frames.
+ * @param c The port (unused).
+ * @return NULL.
+ */
 static err_h suspend(port_t* c) {
   return NULL;
 }
 
+/**
+ * @brief Resume hook: nothing to restore (see suspend).
+ * @param c The port (unused).
+ * @return NULL.
+ */
 static err_h resume(port_t* c) {
   return NULL;
 }
 
-// Its resource, also after a create() that failed half-way: the tasks end first (the RX task within RX_POLL_MS),
-// then the hook hears the port go.
+/**
+ * @brief The port's resource, also after a create() that failed half-way. The tasks end first (the RX task within
+ * RX_POLL_MS), then the hook hears the port go, and the driver, rings and semaphores are released.
+ * @param arg The port (port_t*).
+ * @return NULL.
+ */
 static err_h port_release(void* arg) {
   port_t* c = arg;
   c->stopping = true;
@@ -397,6 +535,13 @@ static err_h port_release(void* arg) {
   return NULL;
 }
 
+/**
+ * @brief Validates the CREATE config: the controller, mode, parity, stop bits, the baud rate, that at least tx or rx is
+ * set, and each pin (tx and rts are outputs). The controller must not have a driver installed already.
+ * @param id The device id.
+ * @param cfg The CREATE config.
+ * @return NULL, or a range error, ERR_BAD_ARG, ERR_UART_BAD_BAUD, ERR_DEV_BAD_PIN, or ERR_UART_IN_USE.
+ */
 static err_h validate_cfg(uint8_t id, const esp_uart_cfg_t* cfg) {
   ERR_CHECK_RANGE(cfg->uart_num, 0, SOC_UART_NUM - 1);
   ERR_CHECK(cfg->mode <= SYS_UART_MODE_RAW_LINE && cfg->parity <= SYS_UART_PARITY_ODD &&
@@ -414,10 +559,24 @@ static err_h validate_cfg(uint8_t id, const esp_uart_cfg_t* cfg) {
   return NULL;
 }
 
+/**
+ * @brief The GPIO number of a pin, for the driver.
+ * @param p The pin.
+ * @return The GPIO number, or UART_PIN_NO_CHANGE when the pin is not set.
+ */
 static int gpio_of(sys_io_pin_t p) {
   return sys_io_pin_valid(p) ? (int)p.pin : UART_PIN_NO_CHANGE;
 }
 
+/**
+ * @brief CREATE: validates the config, claims the pins, and sets up the port: its lock, exit semaphore and RX ring, its TX
+ * queue, the UART driver (its ISR in IRAM when configured), and the RX and TX tasks. Its resource is added once the claims
+ * are made, so a failure after that releases what was made.
+ * @param id The device id.
+ * @param c The port.
+ * @param cfg The CREATE config.
+ * @return NULL, or the first setup error.
+ */
 static err_h create(uint8_t id, port_t* c, const esp_uart_cfg_t* cfg) {
   ERR_TRY(validate_cfg(id, cfg));
   for (uint32_t i = 0; i < PIN_COUNT; i++) {
@@ -481,6 +640,7 @@ static err_h create(uint8_t id, port_t* c, const esp_uart_cfg_t* cfg) {
  * Type registration
  * ------------------------------------------------------------------------- */
 
+/** @brief The op table (k_ops): the UART contract operations and the device reset. */
 static const sys_device_op_t k_ops[] = {
     OP_ENTRY_W(CONTRACT_SYS_DEVICE, OP_RESET),  OP_ENTRY_R(CONTRACT_UART, OP_INFO),
     OP_ENTRY(CONTRACT_UART, OP_BAUD),           OP_ENTRY_W(CONTRACT_UART, OP_SEND),
