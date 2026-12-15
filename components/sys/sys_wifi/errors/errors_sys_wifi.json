@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../../../templates/error-texts.schema.json",
+  "module": "MODULE_ID_WIFI",
+  "errors": {
+    "ERR_WIFI_BAD_ARG": {
+      "message": "Invalid Wi-Fi argument or parameter",
+      "hint": "Check the SSID (1..32 characters) and the password (0..64)."
+    },
+    "ERR_WIFI_BAD_STATE": {
+      "message": "Wi-Fi has no network set (state {state})",
+      "hint": "Set the network (WIFI CONFIG) before connecting."
+    },
+    "ERR_WIFI_NO_MEM": {
+      "message": "Failed to create the Wi-Fi station's network interface",
+      "hint": "Check the free heap at boot."
+    },
+    "ERR_WIFI_HW": {
+      "message": "Wi-Fi hardware driver error ({esp_err})",
+      "hint": "Check ESP-IDF Wi-Fi driver initialization and radio state.",
+      "fields": {
+        "esp_err": {
+          "id_kind": "esp_err"
+        }
+      }
+    },
+    "ERR_WIFI_BUF_TOO_SMALL": {
+      "message": "Wi-Fi output buffer too small: needed {needed_len} bytes, available {buffer_len}",
+      "hint": "Pass a larger buffer for the IP address or SSID string."
+    }
+  }
+}

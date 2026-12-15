@@ -1,0 +1,107 @@
+{
+  "$schema": "../../../../templates/contract.schema.json",
+  "schemaVersion": 3,
+  "kind": "service-definition",
+  "scope": "system",
+  "id": "PROVIDER",
+  "router_key": 43,
+  "contract_id": 43,
+  "alias": "Providers",
+  "description": "Typed provider registry (sys_device_router-style wire header [0x2B][dir u8][id u8][op u16][args], where op = 0x2B00 | n or a driver's own op 0xFFxx, described by its type).",
+  "category": "system",
+  "commands": [
+    {
+      "id": "CREATE",
+      "op": 0,
+      "symbol": "CONTRACT_PROVIDER_OP_CREATE",
+      "label": "Create a provider",
+      "description": "Creates a typed provider under `id` from a self-registered driver type.",
+      "write": {
+        "args": {
+          "fields": [
+            {
+              "id": "type",
+              "label": "Provider type",
+              "type": "integer",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 0,
+              "description": "Registered driver type (sys_data_provider_type_e)"
+            },
+            {
+              "id": "flags",
+              "label": "Flags",
+              "type": "integer",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 1,
+              "description": "Bit 0: SYS_DATA_PROVIDER_CREATE_SYSTEM"
+            },
+            {
+              "id": "cfg",
+              "label": "Config",
+              "type": "string",
+              "raw_type": "bytes",
+              "description": "Driver type's packed create configuration struct"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "REMOVE",
+      "op": 1,
+      "symbol": "CONTRACT_PROVIDER_OP_REMOVE",
+      "label": "Remove a provider",
+      "description": "Removes a provider (not the board's own): its port out of the data matrix first, then its driver, after the call into it in flight.",
+      "write": {}
+    },
+    {
+      "id": "LIST",
+      "op": 2,
+      "symbol": "CONTRACT_PROVIDER_OP_LIST",
+      "label": "List providers",
+      "description": "Called with id = 0xFF (SYS_DATA_PROVIDER_ID_NONE); returns every registered provider.",
+      "read": {
+        "returns": {
+          "struct": "sys_data_provider_row_t",
+          "array": true,
+          "lead": {
+            "id": "count",
+            "raw_type": "u8",
+            "label": "Number of providers"
+          },
+          "description": "One row per provider",
+          "fields": [
+            {
+              "id": "provider",
+              "label": "Provider",
+              "type": "integer",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 0
+            },
+            {
+              "id": "type",
+              "label": "Type",
+              "type": "enum",
+              "enum": "sys_data_provider_type_e",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 1
+            },
+            {
+              "id": "state",
+              "label": "State",
+              "type": "bitmask",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 2,
+              "description": "SYS_DATA_PROVIDER_STATE_*"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

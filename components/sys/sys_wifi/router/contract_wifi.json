@@ -1,0 +1,205 @@
+{
+  "$schema": "../../../../../templates/contract.schema.json",
+  "schemaVersion": 3,
+  "kind": "service-definition",
+  "scope": "system",
+  "id": "WIFI",
+  "router_key": 56,
+  "alias": "Wi-Fi (STA configuration and status)",
+  "description": "Configures the Wi-Fi station's network, wants it joined or left, and reads its status.",
+  "category": "system",
+  "record": "SYS_ACTIONS_ID_WIFI",
+  "commands": [
+    {
+      "id": "STATUS",
+      "op": 1,
+      "symbol": "WIFI_OP_STATUS",
+      "label": "Read Wi-Fi status",
+      "description": "Returns the Wi-Fi state (Off, Connecting, Connected), the reason of the last drop, the IPv4 address, the configured SSID and whether a scan runs.",
+      "read": {
+        "returns": {
+          "struct": "sys_wifi_status_t",
+          "fields": [
+            {
+              "id": "state",
+              "label": "State",
+              "type": "enum",
+              "enum": "sys_wifi_state_t",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 0,
+              "description": "Current Wi-Fi connection state"
+            },
+            {
+              "id": "last_error",
+              "label": "Last error",
+              "type": "integer",
+              "raw_type": "i32",
+              "size": 4,
+              "offset": 1,
+              "description": "The reason the network was last lost (wifi_err_reason_t) or the driver's error; 0 once joined"
+            },
+            {
+              "id": "ip",
+              "label": "IPv4 address",
+              "type": "string",
+              "raw_type": "string",
+              "size": 16,
+              "offset": 5,
+              "description": "Assigned IPv4 address, NUL-padded; empty when not connected"
+            },
+            {
+              "id": "ssid",
+              "label": "SSID",
+              "type": "string",
+              "raw_type": "string",
+              "size": 33,
+              "offset": 21,
+              "description": "Configured Wi-Fi SSID, NUL-padded"
+            },
+            {
+              "id": "scanning",
+              "label": "Scanning",
+              "type": "boolean",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 54,
+              "description": "1 while a scan (SCAN) runs"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CONFIG",
+      "op": 2,
+      "symbol": "WIFI_OP_CONFIG",
+      "label": "Wi-Fi credentials",
+      "description": "Sets or reads Wi-Fi station credentials (read returns SSID with an empty password field). While joined or joining, the board joins the new network at once.",
+      "tags": ["app"],
+      "read": {
+        "returns": {
+          "struct": "sys_wifi_config_t",
+          "fields": [
+            {
+              "id": "ssid",
+              "label": "SSID",
+              "type": "string",
+              "raw_type": "string",
+              "size": 33,
+              "offset": 0,
+              "description": "Wi-Fi network SSID (1..32 chars, NUL-terminated)"
+            },
+            {
+              "id": "password",
+              "label": "Password",
+              "type": "string",
+              "raw_type": "string",
+              "size": 65,
+              "offset": 33,
+              "description": "Wi-Fi password (empty on read)"
+            }
+          ]
+        }
+      },
+      "write": {
+        "args": {
+          "struct": "sys_wifi_config_t",
+          "fields": [
+            {
+              "id": "ssid",
+              "label": "SSID",
+              "type": "string",
+              "raw_type": "string",
+              "size": 33,
+              "offset": 0,
+              "description": "Wi-Fi network SSID (1..32 chars, NUL-terminated)"
+            },
+            {
+              "id": "password",
+              "label": "Password",
+              "type": "string",
+              "raw_type": "string",
+              "size": 65,
+              "offset": 33,
+              "description": "Wi-Fi network password (0..64 chars, NUL-terminated; empty for open networks)"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "CONNECT",
+      "op": 3,
+      "symbol": "WIFI_OP_CONNECT",
+      "label": "Connect Wi-Fi",
+      "description": "Starts joining the configured network and returns at once; the board keeps it joined (rejoins after a drop) until DISCONNECT. STATUS shows when it is connected.",
+      "tags": ["app"],
+      "write": {}
+    },
+    {
+      "id": "DISCONNECT",
+      "op": 4,
+      "symbol": "WIFI_OP_DISCONNECT",
+      "label": "Disconnect Wi-Fi",
+      "description": "Leaves the network and stops the radio; the board no longer rejoins it.",
+      "tags": ["app"],
+      "write": {}
+    },
+    {
+      "id": "SCAN",
+      "op": 5,
+      "symbol": "WIFI_OP_SCAN",
+      "label": "Scan Wi-Fi networks",
+      "description": "Starts a scan of the networks in range and returns at once, in any state (a join in progress goes on after it). STATUS shows scanning until it is done; SCAN_RESULTS then lists what it found.",
+      "tags": ["app"],
+      "write": {}
+    },
+    {
+      "id": "SCAN_RESULTS",
+      "op": 6,
+      "symbol": "WIFI_OP_SCAN_RESULTS",
+      "label": "Found Wi-Fi networks",
+      "description": "The networks the last scan found, strongest first, one per SSID; hidden networks are left out.",
+      "tags": ["app"],
+      "read": {
+        "returns": {
+          "type": "struct",
+          "struct": "sys_wifi_ap_t",
+          "size": 35,
+          "array": true,
+          "fields": [
+            {
+              "id": "ssid",
+              "label": "SSID",
+              "type": "string",
+              "raw_type": "string",
+              "size": 33,
+              "offset": 0,
+              "description": "The network's name, NUL-padded"
+            },
+            {
+              "id": "rssi",
+              "label": "Signal",
+              "type": "integer",
+              "raw_type": "i8",
+              "size": 1,
+              "offset": 33,
+              "description": "Signal of its strongest access point",
+              "unit": "dBm"
+            },
+            {
+              "id": "secured",
+              "label": "Secured",
+              "type": "boolean",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 34,
+              "description": "Asks for a password"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

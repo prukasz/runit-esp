@@ -1,0 +1,171 @@
+{
+  "$schema": "../../../../../templates/device.schema.json",
+  "schemaVersion": 3,
+  "kind": "device-definition",
+  "id": "esp32_spi",
+  "alias": "ESP32 SPI Bus",
+  "description": "Hardware SPI master controller on the ESP32 WROOM SoC (SPI2/HSPI native GPIO 12..15, SPI3/VSPI native GPIO 18/19/23/5; uses internal DMA RAM).",
+  "category": "bus",
+  "platform": "esp32",
+  "controller": {
+    "kind": "spi",
+    "port_field": "host"
+  },
+  "protocols": [
+    "native",
+    "spi"
+  ],
+  "tags": [
+    "soc",
+    "spi",
+    "bus"
+  ],
+  "type_id": 79,
+  "type": {
+    "symbol": "ESP_SPI_TYPE",
+    "id": 79
+  },
+  "config": {
+    "struct": "esp_spi_cfg_t",
+    "size": 11,
+    "fields": [
+      {
+        "id": "host",
+        "label": "SPI controller",
+        "type": "choice",
+        "raw_type": "u8",
+        "size": 1,
+        "offset": 0,
+        "options": [
+          {
+            "label": "SPI2 (HSPI)",
+            "value": 2
+          },
+          {
+            "label": "SPI3 (VSPI)",
+            "value": 3
+          }
+        ],
+        "default": 3,
+        "description": "ESP32 hardware SPI controller (SPI2 = HSPI on GPIO 12..15, SPI3 = VSPI on GPIO 18/19/23/5)"
+      },
+      {
+        "id": "sclk",
+        "label": "SCLK pin",
+        "type": "pin",
+        "raw_type": "bytes",
+        "size": 2,
+        "offset": 1,
+        "pin_ref": true,
+        "requires": "output",
+        "description": "ESP32 output-capable GPIO pin for the clock (e.g. GPIO 18 on VSPI)"
+      },
+      {
+        "id": "mosi",
+        "label": "MOSI pin",
+        "type": "pin",
+        "raw_type": "bytes",
+        "size": 2,
+        "offset": 3,
+        "pin_ref": true,
+        "requires": "output",
+        "optional": true,
+        "description": "ESP32 output-capable GPIO pin for data to the chips (e.g. GPIO 23 on VSPI)"
+      },
+      {
+        "id": "miso",
+        "label": "MISO pin",
+        "type": "pin",
+        "raw_type": "bytes",
+        "size": 2,
+        "offset": 5,
+        "pin_ref": true,
+        "requires": "input",
+        "optional": true,
+        "description": "ESP32 GPIO pin for data from the chips (e.g. GPIO 19 on VSPI)"
+      },
+      {
+        "id": "max_transfer",
+        "label": "Largest transfer",
+        "type": "number",
+        "raw_type": "u32",
+        "size": 4,
+        "offset": 7,
+        "min": 1,
+        "max": 32768,
+        "default": 4096,
+        "unit": "B",
+        "description": "The most bytes in one internal-RAM DMA transfer"
+      }
+    ]
+  },
+  "presets": [
+    {
+      "id": "esp_wrover_kit_lcd",
+      "label": "ESP-WROVER-KIT v4.1 LCD (SPI2)",
+      "description": "Onboard 3.2 inch TFT SPI bus on ESP-WROVER-KIT v4.1 (SCLK=IO19, MOSI=IO23, MISO=IO25)",
+      "values": {
+        "host": 2,
+        "sclk": {
+          "device": 0,
+          "pin": 19
+        },
+        "mosi": {
+          "device": 0,
+          "pin": 23
+        },
+        "miso": {
+          "device": 0,
+          "pin": 25
+        },
+        "max_transfer": 16384
+      }
+    },
+    {
+      "id": "esp32_vspi_default",
+      "label": "ESP32 VSPI default (SPI3)",
+      "description": "Default VSPI pins (SCLK=IO18, MOSI=IO23, MISO=IO19)",
+      "values": {
+        "host": 3,
+        "sclk": {
+          "device": 0,
+          "pin": 18
+        },
+        "mosi": {
+          "device": 0,
+          "pin": 23
+        },
+        "miso": {
+          "device": 0,
+          "pin": 19
+        },
+        "max_transfer": 4096
+      }
+    },
+    {
+      "id": "esp32_hspi_default",
+      "label": "ESP32 HSPI default (SPI2)",
+      "description": "Default HSPI pins (SCLK=IO14, MOSI=IO13, MISO=IO12)",
+      "values": {
+        "host": 2,
+        "sclk": {
+          "device": 0,
+          "pin": 14
+        },
+        "mosi": {
+          "device": 0,
+          "pin": 13
+        },
+        "miso": {
+          "device": 0,
+          "pin": 12
+        },
+        "max_transfer": 4096
+      }
+    }
+  ],
+  "contracts": [
+    "DEVICE",
+    "SPI"
+  ]
+}

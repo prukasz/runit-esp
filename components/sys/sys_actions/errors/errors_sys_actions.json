@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../../templates/error-texts.schema.json",
+  "module": "MODULE_ID_ACTIONS",
+  "errors": {
+    "ERR_ACTION_FIRMWARE": {
+      "message": "{id} was written for firmware version {got}; this firmware is version {want}, so it does not run",
+      "hint": "Write the board's profile and the project to the board again."
+    },
+    "ERR_ACTION_NOT_FOUND": {
+      "message": "{id} does not exist",
+      "hint": "Write the project to the board (toolbar), or check which action is called."
+    },
+    "ERR_ACTION_NO_DRAFT": {
+      "message": "No record is being written",
+      "hint": "Write the project to the board again (toolbar): the transfer started over."
+    },
+    "ERR_ACTION_TOO_BIG": {
+      "message": "The action is {len} bytes; at most {max} fit",
+      "hint": "Split the action into smaller ones."
+    },
+    "ERR_ACTION_INCOMPLETE": {
+      "message": "The record is incomplete ({got} of {want} bytes)",
+      "hint": "Write it again."
+    },
+    "ERR_ACTION_CRC": {
+      "fields": { "got": { "format": "hex" }, "want": { "format": "hex" } },
+      "message": "The record is damaged (checksum {got}, expected {want})",
+      "hint": "Write it again."
+    },
+    "ERR_ACTION_BAD_FRAME": {
+      "message": "The action is broken at byte {offset}",
+      "hint": "The stored action is damaged: write the project to the board again."
+    },
+    "ERR_ACTION_EMPTY": {
+      "message": "The record has no command",
+      "hint": "Add a command to the action."
+    },
+    "ERR_ACTION_DEPTH": {
+      "message": "Actions run each other {depth} levels deep: too deep",
+      "hint": "Make the actions call each other less deep."
+    },
+    "ERR_ACTION_WRONG_TASK": {
+      "message": "An action was started from the wrong place",
+      "hint": "This is a firmware bug: report it with the board's log (Console)."
+    },
+    "ERR_ACTION_STEP": {
+      "message": "In step {step} of {id}"
+    },
+    "ERR_ACTION_BAD_ID": {
+      "message": "Action ID 0 is not valid",
+      "hint": "Give the action a number from 1 up."
+    }
+  }
+}

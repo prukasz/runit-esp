@@ -1,0 +1,104 @@
+{
+  "$schema": "../../../../../../templates/contract.schema.json",
+  "schemaVersion": 3,
+  "kind": "service-definition",
+  "scope": "system",
+  "id": "BLE",
+  "router_key": 45,
+  "alias": "Bluetooth Low Energy (GATT table and status)",
+  "description": "Reads the GATT table (the providers make its services and characteristics) and the link's state.",
+  "category": "system",
+  "record": "SYS_ACTIONS_ID_BLE",
+  "commands": [
+    {
+      "id": "STATUS",
+      "op": 1,
+      "symbol": "BLE_OP_STATUS",
+      "label": "Read BLE status",
+      "description": "Returns the connection state, the negotiated MTU and the number of RX items dropped on a full buffer.",
+      "read": {
+        "returns": {
+          "struct": "sys_ble_status_t",
+          "fields": [
+            {
+              "id": "connected",
+              "label": "Connected",
+              "type": "boolean",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 0,
+              "description": "1 = a client is connected"
+            },
+            {
+              "id": "mtu",
+              "label": "MTU",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 1,
+              "unit": "B",
+              "description": "The link's MTU"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "LIST",
+      "op": 2,
+      "symbol": "BLE_OP_LIST",
+      "label": "Read GATT table",
+      "description": "Returns every service and characteristic of the GATT table as the next APPLY leaves it.",
+      "read": {
+        "returns": {
+          "type": "bytes",
+          "label": "Table",
+          "description": "u8 service count; per service: u16 UUID, u8 flags (bit 0 primary, bit 1 locked), u8 characteristic count; per characteristic: u16 UUID, u8 flags (as CHAR_CREATE), u16 tx, name (NUL-ended). SYS_BLE.MD \"Remote\"."
+        }
+      }
+    },
+    {
+      "id": "SCAN",
+      "op": 3,
+      "symbol": "BLE_OP_SCAN",
+      "label": "Scan for runIT boards",
+      "description": "Starts a non-blocking BLE scan for boards advertising the runIT service.",
+      "tags": ["app"],
+      "write": {
+        "args": {
+          "struct": "sys_ble_scan_args_t",
+          "fields": [
+            {
+              "id": "duration_ms",
+              "label": "Duration",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 0,
+              "unit": "ms",
+              "min": 0,
+              "max": 10000,
+              "default": 3000,
+              "description": "Scan duration in milliseconds (0 = 3000 ms default)."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "SCAN_RESULTS",
+      "op": 4,
+      "symbol": "BLE_OP_SCAN_RESULTS",
+      "label": "Read scan results",
+      "description": "Returns whether the BLE scan is still active and the discovered runIT boards.",
+      "tags": ["app"],
+      "read": {
+        "returns": {
+          "type": "bytes",
+          "label": "Results",
+          "description": "u8 scanning (1 = active), u8 count; per board (24 B): u8 addr_type, u8 addr[6] (LE), i8 rssi, char name[16] (NUL-padded)."
+        }
+      }
+    }
+  ]
+}

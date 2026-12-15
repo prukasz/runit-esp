@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../../../../templates/error-texts.schema.json",
+  "module": "MODULE_ID_BLE",
+  "errors": {
+    "ERR_BLE_STACK": {
+      "message": "Bluetooth failed (code {rc})",
+      "hint": "Restart the board; if it repeats, the Bluetooth settings may be wrong (Project: Connections)."
+    },
+    "ERR_BLE_ADV": {
+      "message": "The board could not start advertising (code {rc})",
+      "hint": "Restart the board; check the Bluetooth settings (Project: Connections)."
+    },
+    "ERR_BLE_GATT": {
+      "message": "Bluetooth service {uuid} could not be changed (code {rc})",
+      "hint": "Check the Bluetooth services in Project: Connections (no two with one UUID), then write them again."
+    },
+    "ERR_BLE_SVC_LOCKED": {
+      "message": "Bluetooth service {uuid} cannot be changed",
+      "hint": "This service belongs to the board: add a service of your own instead."
+    },
+    "ERR_BLE_UUID_TAKEN": {
+      "message": "Bluetooth {uuid} is already in use",
+      "hint": "Choose another UUID."
+    },
+    "ERR_BLE_NOT_FOUND": {
+      "message": "Bluetooth {uuid} does not exist",
+      "hint": "Check the UUID, or apply the Bluetooth settings first."
+    },
+    "ERR_BLE_UUID": {
+      "message": "In Bluetooth {uuid}"
+    },
+    "ERR_BLE_NO_TX": {
+      "message": "Bluetooth {uuid} cannot send",
+      "hint": "Give the characteristic a send buffer with notify or indicate."
+    },
+    "ERR_BLE_TX_FULL": {
+      "message": "Bluetooth {uuid} is full: {len} bytes were not sent",
+      "hint": "Send less often, or make the send buffer larger."
+    },
+    "ERR_BLE_TOO_LONG": {
+      "message": "{len} bytes are too long for Bluetooth {uuid} (at most {max})",
+      "hint": "Send less at once, or make the buffer larger."
+    },
+    "ERR_BLE_FRAG": {
+      "message": "Bluetooth {uuid}: a packet came out of order and its frame was dropped",
+      "hint": "Move closer to the board or send less at once; the frame is sent again by the app."
+    },
+    "ERR_BLE_HOOK": {
+      "message": "Bluetooth {uuid} already has a receiver",
+      "hint": "Only one connection can listen to this characteristic: remove the other one first."
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "$schema": "../../../../templates/provider.schema.json",
+  "schemaVersion": 1,
+  "kind": "provider-definition",
+  "id": "ble",
+  "alias": "BLE characteristics",
+  "description": "One characteristic of the board's GATT table as a way, both ways: the provider's frames go out on it as notifications, what the client writes comes in (PROVIDER_BLE.MD). A side that is not wanted is a link the data matrix does not have. Its service is made when it is new.",
+  "type": "SYS_DATA_PROVIDER_TYPE_BLE",
+  "config": {
+    "struct": "provider_ble_cfg_t",
+    "size": 22,
+    "fields": [
+      {
+        "id": "svc",
+        "label": "Service",
+        "type": "integer",
+        "raw_type": "u16",
+        "size": 2,
+        "offset": 0,
+        "description": "The 16-bit UUID of the service they are in: made when it is new"
+      },
+      {
+        "id": "chr",
+        "label": "Characteristic",
+        "type": "integer",
+        "raw_type": "u16",
+        "size": 2,
+        "offset": 2,
+        "description": "The 16-bit UUID of the characteristic: notify out, written by the client in"
+      },
+      {
+        "id": "flags",
+        "label": "Flags",
+        "type": "bitmask",
+        "raw_type": "u8",
+        "size": 1,
+        "offset": 4,
+        "description": "provider_ble_flag: PROVIDER_BLE_FRAMED, the characteristic carries frames (a session's way); else raw bytes",
+        "bits": [
+          {
+            "bit": 0,
+            "label": "Framed"
+          }
+        ],
+        "default": 0
+      },
+      {
+        "id": "rx_flags",
+        "label": "Write flags",
+        "type": "bitmask",
+        "raw_type": "u8",
+        "size": 1,
+        "offset": 5,
+        "description": "cmd_send_flag of each write out of the port: CMD_SEND_NOWAIT, the BLE host never waits",
+        "default": 0
+      },
+      {
+        "id": "name",
+        "label": "Name",
+        "type": "string",
+        "raw_type": "string",
+        "size": 16,
+        "offset": 6,
+        "description": "The user description of the characteristic (descriptor 0x2901), NUL-ended; empty: none",
+        "default": ""
+      }
+    ]
+  }
+}

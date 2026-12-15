@@ -1,0 +1,92 @@
+{
+  "$schema": "../../../../templates/contract.schema.json",
+  "schemaVersion": 3,
+  "kind": "service-definition",
+  "scope": "system",
+  "id": "DATA_MATRIX",
+  "router_key": 35,
+  "alias": "Data matrix",
+  "description": "The switch of the ports: the output of one port (a module's, a provider's, a session's) goes to the inputs of the ports linked from it, unchanged.",
+  "category": "system",
+  "record": "SYS_ACTIONS_ID_DATA_MATRIX",
+  "commands": [
+    {
+      "id": "CONNECT",
+      "op": 1,
+      "symbol": "DATA_MATRIX_OP_CONNECT",
+      "label": "Connect two ports",
+      "description": "The output of the first port goes to the input of the second. The same again changes nothing; one output goes to at most CONFIG_DATA_MATRIX_TARGETS ports.",
+      "write": {
+        "args": {
+          "struct": "data_matrix_link_t",
+          "fields": [
+            {
+              "id": "from",
+              "label": "From",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 0,
+              "description": "The sending port: DATA_MATRIX_PORT(kind, id), the kind (0 module, 1 provider, 0x80 | provider a session's) in the high byte"
+            },
+            {
+              "id": "to",
+              "label": "To",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 2,
+              "description": "The taking port: DATA_MATRIX_PORT(kind, id), the kind (0 module, 1 provider, 0x80 | provider a session's) in the high byte"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "DISCONNECT",
+      "op": 2,
+      "symbol": "DATA_MATRIX_OP_DISCONNECT",
+      "label": "Disconnect two ports",
+      "description": "Removes that connection; not there: nothing changes.",
+      "write": {
+        "args": {
+          "struct": "data_matrix_link_t",
+          "fields": [
+            {
+              "id": "from",
+              "label": "From",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 0,
+              "description": "The sending port: DATA_MATRIX_PORT(kind, id), the kind (0 module, 1 provider, 0x80 | provider a session's) in the high byte"
+            },
+            {
+              "id": "to",
+              "label": "To",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 2,
+              "description": "The taking port: DATA_MATRIX_PORT(kind, id), the kind (0 module, 1 provider, 0x80 | provider a session's) in the high byte"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "LIST",
+      "op": 3,
+      "symbol": "DATA_MATRIX_OP_LIST",
+      "label": "List the connections",
+      "description": "Every connection, port by port.",
+      "read": {
+        "returns": {
+          "type": "u8",
+          "label": "Number of connections",
+          "description": "Then that many connections (from u16, to u16)."
+        }
+      }
+    }
+  ]
+}

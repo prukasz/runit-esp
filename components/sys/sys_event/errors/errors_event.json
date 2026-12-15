@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../../../templates/error-texts.schema.json",
+  "module": "MODULE_ID_SYS_EVENT",
+  "errors": {
+    "ERR_EVENT_QUEUE_FULL": {
+      "message": "Too many events: {dropped} from {source} were dropped",
+      "hint": "The source sends events faster than they are taken: slow it down."
+    },
+    "ERR_EVENT_NOT_FOUND": {
+      "message": "Event subscription {id} does not exist",
+      "hint": "It was removed already, or the board restarted: subscribe again."
+    },
+    "ERR_EVENT_DELIVERY": {
+      "message": "While a listener handled {event} of {source} ({channel})",
+      "fields": {
+        "channel": {
+          "of": "source"
+        }
+      }
+    }
+  }
+}
