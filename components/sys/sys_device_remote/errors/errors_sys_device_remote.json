@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../templates/error-texts.schema.json",
+  "$schema": "../../../../schemas/error-texts.schema.json",
   "module": "MODULE_ID_REMOTE",
   "errors": {
     "ERR_REMOTE_NOT_WIRED": {

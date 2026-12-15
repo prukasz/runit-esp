@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runit.local/schema/error-texts.schema.json",
+  "title": "runIT error texts of one module",
+  "description": "errors_<module>.json next to the header with the ERR_*_MAP map: the user message template of each of the module's errors and the meaning of fields their names do not give. generate_errors.py merges it with the map into errors.json.",
+  "type": "object",
+  "required": [
+    "module",
+    "errors"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "module": {
+      "type": "string",
+      "pattern": "^MODULE_ID_[A-Z0-9_]+$",
+      "description": "Symbol of the module whose map this file describes."
+    },
+    "errors": {
+      "type": "object",
+      "description": "By error name (ERR_...): every error of the module has an entry.",
+      "propertyNames": {
+        "pattern": "^ERR_[A-Z0-9_]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Message template: {field} inserts the value of the error's field."
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the user can do (in English, a sentence or two): the app shows it below the message. {field} as in message."
+          },
+          "fields": {
+            "type": "object",
+            "description": "Meaning of fields their names do not give (overrides what the generator infers).",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "id_kind": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/idKind"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Kind of identifier; null: the field is not an identifier."
+                },
+                "of": {
+                  "type": "string",
+                  "description": "The field holding the instance within which this identifier counts."
+                },
+                "enum_ref": {
+                  "type": "string",
+                  "description": "The group in enums.json the field's values come from."
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "hex"
+                  ]
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "id_kind_by": {
+                  "type": "object",
+                  "required": [
+                    "field",
+                    "kinds"
+                  ],
+                  "description": "Kind by the group member (enum_ref) of another field: { field, kinds: { MEMBER_NAME: kind } }.",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "kinds": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "$ref": "#/$defs/idKind"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "idKind": {
+      "type": "string",
+      "enum": [
+        "device",
+        "device_type",
+        "device_op",
+        "pin",
+        "channel",
+        "i2c_bus",
+        "i2c_address",
+        "vm_object",
+        "vm_accessor",
+        "vm_block",
+        "vm_block_input",
+        "vm_block_output",
+        "vm_block_enable",
+        "vm_block_type",
+        "vm_op",
+        "action",
+        "project_section",
+        "router_key",
+        "link",
+        "transport",
+        "ble_uuid",
+        "stream",
+        "contract",
+        "error_tag",
+        "esp_err"
+      ],
+      "description": "Rodzaj identyfikatora (id_kinds)."
+    }
+  }
+}

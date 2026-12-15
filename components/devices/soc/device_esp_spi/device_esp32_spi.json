@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../../templates/device.schema.json",
+  "$schema": "../../../../schemas/device.schema.json",
   "schemaVersion": 3,
   "kind": "device-definition",
   "id": "esp32_spi",

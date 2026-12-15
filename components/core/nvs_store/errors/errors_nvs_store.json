@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../templates/error-texts.schema.json",
+  "$schema": "../../../../schemas/error-texts.schema.json",
   "module": "MODULE_ID_NVS",
   "errors": {
     "ERR_NVS_NO_CHUNK": {

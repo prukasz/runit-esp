@@ -1,0 +1,1002 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runit.local/schema/device.schema.json",
+  "title": "runIT Clean Device Definition",
+  "description": "A declarative definition of a runIT device: the single source of truth for the app, the canvas and the driver.",
+  "type": "object",
+  "required": [
+    "id",
+    "alias",
+    "description",
+    "protocols"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path to the JSON Schema this file is validated against."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "default": 3,
+      "description": "Version of the device descriptor format (3: the declarative format)."
+    },
+    "kind": {
+      "type": "string",
+      "const": "device-definition",
+      "default": "device-definition",
+      "description": "Typ dokumentu w systemie runIT: 'device-definition'."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Unique identifier of the chip / driver (e.g. 'pca9685', 'drv8962', 'servo').",
+      "examples": ["pca9685", "drv8962", "servo", "ina3221", "ads7128"]
+    },
+    "alias": {
+      "type": "string",
+      "description": "Readable name shown in the app (e.g. 'PCA9685 PWM expander').",
+      "examples": ["PCA9685 PWM expander", "DRV8962 quad H-bridge", "Servo"]
+    },
+    "description": {
+      "type": "string",
+      "description": "Short description of what the chip does and how it is used."
+    },
+    "category": {
+      "type": "string",
+      "enum": ["io", "motor", "power", "display", "bus", "sensor", "virtual"],
+      "description": "Category of the device in the UI palette (Add device)."
+    },
+    "platform": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "description": "MCU / SoC platform the device belongs to (e.g. 'esp32s3'). Absent: a platform-independent device (external or virtual)."
+    },
+    "builtin": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the firmware creates the device by itself at start (e.g. the MCU's GPIO: no CREATE command, not added by hand)."
+    },
+    "controller": {
+      "type": "object",
+      "description": "For the SoC's interface controllers (UART, I2C, SPI), managed in the Interfaces tab.",
+      "required": ["kind", "port_field"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["uart", "i2c", "spi"],
+          "description": "Rodzaj kontrolera interfejsu."
+        },
+        "port_field": {
+          "type": "string",
+          "description": "Name of the config.fields field that selects the controller / port number (e.g. 'uart_num', 'port', 'host')."
+        }
+      }
+    },
+    "protocols": {
+      "type": "array",
+      "description": "Communication protocols / buses the chip uses.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "i2c",
+          "spi",
+          "uart",
+          "native",
+          "gpio",
+          "pwm",
+          "adc",
+          "dac",
+          "can",
+          "1wire",
+          "usb"
+        ]
+      },
+      "uniqueItems": true,
+      "examples": [["i2c"], ["pwm"], ["native", "gpio"]]
+    },
+    "tags": {
+      "type": "array",
+      "description": "Categories and tags for searching the device palette.",
+      "items": { "type": "string" },
+      "uniqueItems": true,
+      "examples": [["i2c", "pwm", "servo", "led"], ["power", "monitor", "voltage"]]
+    },
+    "datasheet": {
+      "type": "string",
+      "format": "uri",
+      "description": "URL of the manufacturer's datasheet (PDF or documentation page).",
+      "examples": ["https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf"]
+    },
+    "type_id": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Numeric device type in the firmware (e.g. 65 for SYS_DEVICE_TYPE_PCA9685).",
+      "examples": [65, 70]
+    },
+    "type": {
+      "description": "C type symbol in the firmware, or an object with the constant and the identifier.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "C type symbol in the firmware (e.g. SYS_DEVICE_TYPE_PCA9685). Optional: derived from the device ID.",
+          "examples": ["SYS_DEVICE_TYPE_PCA9685", "SYS_DEVICE_TYPE_SERVO"]
+        },
+        {
+          "type": "object",
+          "required": ["symbol", "id"],
+          "properties": {
+            "symbol": { "type": "string" },
+            "id": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+
+    "bus": {
+      "$ref": "#/$defs/busSpec"
+    },
+
+    "config": {
+      "type": "object",
+      "required": ["fields"],
+      "description": "Fields of the device's install form in the app: the driver's C configuration struct (CREATE).",
+      "properties": {
+        "struct": {
+          "type": "string",
+          "description": "Name of the C struct type (e.g. 'pca9685_cfg_t')."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Rozmiar struktury C w bajtach."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "ranges": {
+      "type": "object",
+      "description": "The range of a contract command's field for this device: the key is 'COMMAND.field' (the command's id and the field's id, e.g. 'VOLTAGE.voltage_mV'). It replaces the contract's min, max and step; the app shows no value outside it.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["min", "max"],
+        "additionalProperties": false,
+        "properties": {
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number", "exclusiveMinimum": 0 },
+          "by_config": {
+            "type": "array",
+            "description": "The range by the device's config: the first entry whose `when` holds (every config field equals its value) replaces min, max and step; none holds: the range above. min / max are a number or the id of a config field, times `scale` (a servo's angle_min_deg x 10).",
+            "items": {
+              "type": "object",
+              "required": ["when", "min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "when": { "type": "object", "minProperties": 1, "additionalProperties": { "type": ["number", "string", "boolean"] } },
+                "min": { "type": ["number", "string"] },
+                "max": { "type": ["number", "string"] },
+                "scale": { "type": "number" },
+                "step": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "presets": {
+      "type": "array",
+      "description": "Ready configuration profiles for common hardware variants (e.g. SG90 for a servo, 50 Hz vs 1 kHz for the PCA9685).",
+      "items": {
+        "$ref": "#/$defs/preset"
+      }
+    },
+
+    "provides": {
+      "type": "object",
+      "description": "Hardware resources the device offers to other elements on the canvas.",
+      "properties": {
+        "pins": {
+          "$ref": "#/$defs/providedPins"
+        },
+        "channels": {
+          "$ref": "#/$defs/providedChannels"
+        },
+        "power": {
+          "$ref": "#/$defs/providedPower"
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "electrical": {
+      "type": "object",
+      "description": "Electrical parameters and supply limits of the device (for connection checks and the power budget).",
+      "properties": {
+        "supply_voltage_mV": {
+          "type": "object",
+          "description": "Allowed supply voltage range of the chip in mV.",
+          "properties": {
+            "min": { "type": "number", "description": "Minimum operating voltage in mV (e.g. 3000 for 3.0 V)." },
+            "max": { "type": "number", "description": "Maximum allowed voltage in mV (e.g. 5500 for 5.5 V)." },
+            "nominal": { "type": "number", "description": "Nominal voltage in mV (e.g. 3300 or 5000)." }
+          }
+        },
+        "logic_voltage_mV": {
+          "type": "number",
+          "description": "I/O logic level in mV (e.g. 3300 for 3.3 V, 5000 for 5 V)."
+        },
+        "max_current_mA": {
+          "type": "number",
+          "description": "Maximum current drawn by the device in mA."
+        },
+        "quiescent_current_uA": {
+          "type": "number",
+          "description": "Quiescent current in uA (standby / sleep)."
+        },
+        "max_power_mW": {
+          "type": "number",
+          "description": "Maximum power the chip dissipates in mW."
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "power_pins": {
+      "type": "array",
+      "description": "Supply and ground terminals of the chip (VCC, GND, VM, VIN, VBAT), drawn on the canvas and used for supply checks.",
+      "items": {
+        "$ref": "#/$defs/powerPin"
+      }
+    },
+
+    "contracts": {
+      "type": "array",
+      "description": "Standard contracts the chip implements. Their commands are inherited automatically.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+      },
+      "uniqueItems": true,
+      "examples": [["DEVICE", "IO"], ["DEVICE", "IO", "PINS"], ["DEVICE", "POWER_VREG"]]
+    },
+
+    "commands": {
+      "type": "array",
+      "description": "Polecenia i operacje sterownika (Live Operations, bloczki Canvas, RPC).",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "description": "Alias of 'commands' (backward compatibility).",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+
+    "diagnostics": {
+      "type": "array",
+      "description": "Diagnostic flags and health of the chip (thermal faults, shorts, overloads, undervoltage).",
+      "items": {
+        "$ref": "#/$defs/diagnosticFlag"
+      }
+    },
+
+    "events": {
+      "type": "array",
+      "description": "Asynchronous events the device raises (e.g. alarms, interrupts, faults).",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+
+    "values": {
+      "type": "object",
+      "description": "Interpretations of a value that depend on the configuration (e.g. a servo's angle vs speed by its type).",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/dynamicValueVariant"
+        }
+      }
+    },
+
+    "guide": {
+      "type": "string",
+      "description": "Name of a Markdown guide file (e.g. 'device_pca9685.md') or the guide's text itself."
+    }
+  },
+
+  "$defs": {
+    "field": {
+      "type": "object",
+      "required": ["id", "type", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the field (its key in the configuration, e.g. 'i2c_bus', 'oe_pin')."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable label shown to the user in a UI form."
+        },
+        "description": {
+          "type": "string",
+          "description": "Help text for the field."
+        },
+        "type": {
+          "type": "string",
+          "description": "Form field type. 'pin' makes a selector of another device's pin, 'device' a selector of another device instance.",
+          "enum": [
+            "pin",
+            "device",
+            "enum",
+            "choice",
+            "bitmask",
+            "number",
+            "boolean",
+            "string"
+          ]
+        },
+        "raw_type": {
+          "type": "string",
+          "description": "Low-level binary type of the field in the C struct (e.g. 'u8', 'u16', 'float'). The binary encoders rely on it.",
+          "enum": [
+            "u8",
+            "i8",
+            "u16",
+            "i16",
+            "u32",
+            "i32",
+            "u64",
+            "i64",
+            "float",
+            "double",
+            "bytes",
+            "string"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rozmiar pola w bajtach w strukturze C (opcjonalny, wyliczany automatycznie z raw_type)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Offset bajtowy pola w strukturze C."
+        },
+        "bits": {
+          "type": "array",
+          "description": "For type='bitmask': the bits the field shows (named, clickable). A bit not listed is not offered in the UI.",
+          "items": {
+            "type": "object",
+            "required": ["bit", "label"],
+            "properties": {
+              "bit": { "type": "integer", "minimum": 0, "maximum": 63, "description": "Bit number (0 = least significant)." },
+              "label": { "type": "string", "description": "Name of the bit in the UI (e.g. 'Channel 1')." }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pin_ref": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the field refers to a pin of another device (in C a sys_io_pin_t struct)."
+        },
+
+        "requires": {
+          "type": "string",
+          "enum": ["input", "input_pullup", "input_pulldown", "output", "output_od", "pwm", "adc", "dac"],
+          "description": "For type='pin': the mode the pin of the parent device must have (filters the pin list in the UI)."
+        },
+        "role": {
+          "type": "string",
+          "description": "For type='pin': the pin's role in the driver (used for auto-wiring and labels on the canvas).",
+          "examples": ["enable", "direction", "pwm_in", "fault", "sleep", "current_sense", "interrupt", "reset", "chip_select"]
+        },
+        "requires_contract": {
+          "type": "string",
+          "description": "For type='device': the contract the chosen device must implement (e.g. 'POWER_VREG', 'IO'). Filters the device list in the UI.",
+          "examples": ["POWER_VREG", "POWER_MONITOR", "IO"]
+        },
+        "enabled_when": {
+          "type": "object",
+          "description": "When the field is active in a UI form: a map field_id -> expected value (or a list of values). When it does not hold, the field is disabled.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": ["integer", "number", "string", "boolean"] },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": ["integer", "number", "string", "boolean"] }
+              }
+            ]
+          }
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false,
+          "description": "For type='pin' or 'device': whether the choice is optional (the user may leave it unconnected)."
+        },
+        "voltage_mV_max": {
+          "type": "number",
+          "description": "For type='pin': the maximum input voltage allowed in mV (e.g. 3300 for an ESP32 ADC input)."
+        },
+        "max_current_mA": {
+          "type": "number",
+          "description": "For type='pin': the maximum expected or allowed current in mA."
+        },
+
+        "enum": {
+          "type": "string",
+          "description": "For type='enum': the name of an enum group in the generated enums.json (e.g. 'sys_i2c_bus_e', 'servo_type_e').",
+          "examples": ["sys_i2c_bus_e", "servo_type_e"]
+        },
+
+        "options": {
+          "type": "array",
+          "description": "For type='choice': the options offered in the UI.",
+          "items": {
+            "type": "object",
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "type": "string", "description": "Text shown in the list" },
+              "value": { "type": "number", "description": "Number sent to the driver" }
+            }
+          }
+        },
+
+        "min": {
+          "type": "number",
+          "description": "For type='number': the minimum allowed value."
+        },
+        "max": {
+          "type": "number",
+          "description": "For type='number': the maximum allowed value."
+        },
+        "step": {
+          "type": "number",
+          "description": "For type='number': the step."
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "For type='number': the wire value is the shown value times scale (a servo position: tenths of a degree on the wire, degrees in the app; scale 10). min, max, step and the device's `ranges` are in the shown unit."
+        },
+        "control": {
+          "type": "string",
+          "enum": ["slider", "switch"],
+          "description": "How the app may replace the field when the user allows it (App settings): 'slider' for type='number' with min and max (a slider over the range), 'switch' for type='choice' with exactly two options (a switch: the first option off, the second on). Without it the field stays a number field or a list."
+        },
+        "display": {
+          "type": "string",
+          "enum": ["hex"],
+          "description": "How the app shows and takes a whole number: 'hex' in hexadecimal, like an address or a register (0x46). The wire value is the same."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Physical unit of the value (e.g. 'Hz', 'us', 'deg', 'mV', 'mA', '%', 'V').",
+          "examples": ["Hz", "us", "ms", "deg", "mV", "mA", "V", "A", "%"]
+        },
+
+        "default": {
+          "description": "Default value of the field."
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "providedChannels": {
+      "type": "object",
+      "required": ["count"],
+      "additionalProperties": false,
+      "description": "Measurement channels of the device that are not its pins (an INA3221 channel, the AP33772S output): a command field of type 'channel' lists them. A device whose channels are its pins (DRV8962) gives none: the list then comes from 'pins'.",
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "description": "Number of channels (numbered from 0)." },
+        "labels": { "type": "array", "items": { "type": "string" }, "description": "Channel names, one per channel (e.g. ['Channel 1', 'Channel 2', 'Channel 3'])." },
+        "by_config": { "$ref": "#/$defs/providedPins/properties/by_config" }
+      }
+    },
+
+    "providedPins": {
+      "type": "object",
+      "required": ["count", "modes"],
+      "description": "Pins the chip offers to other devices on the canvas.",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of pins / channels (e.g. 16 for the PCA9685, 24 for the TCA6424A)."
+        },
+        "absent": {
+          "type": "array",
+          "description": "Numbers below 'count' that the chip has no pin for (ESP32-S3: 22..25). 'count' is then one past the highest pin number.",
+          "items": { "type": "integer", "minimum": 0 },
+          "uniqueItems": true
+        },
+        "modes": {
+          "type": "array",
+          "description": "Supported pin modes (e.g. ['pwm', 'output']).",
+          "items": {
+            "type": "string",
+            "enum": ["input", "input_pullup", "input_pulldown", "output", "output_od", "pwm", "adc", "dac", "interrupt"]
+          },
+          "uniqueItems": true
+        },
+        "default_mode": {
+          "type": "string",
+          "enum": ["input", "input_pullup", "input_pulldown", "output", "output_od", "pwm", "adc", "dac"],
+          "description": "The mode the pins have right after the chip's reset, without MODE (TCA6424A: input, ADS7128: adc). Without this field a pin has no mode until MODE sets one (ESP32-S3 GPIO). It tells the app the pin's state and which commands to offer for it."
+        },
+        "fixed_modes": {
+          "type": "boolean",
+          "default": false,
+          "description": "The pins have the 'modes' for good: the chip has no MODE (PCA9685: every channel is PWM / output). The app treats a pin as ready for each of those modes without start-up commands."
+        },
+        "labels": {
+          "type": "array",
+          "description": "Optional labels of the pins (e.g. ['CH0', 'CH1', ...]).",
+          "items": { "type": "string" }
+        },
+        "by_config": {
+          "type": "object",
+          "required": ["field", "variants"],
+          "additionalProperties": false,
+          "description": "The number of pins and their labels depend on a configuration field (DRV8962: channels by topology, two full bridges or four half bridges). 'count' and 'labels' above are the variant for the field's default; the variant for the value in the device's configuration replaces them.",
+          "properties": {
+            "field": { "type": "string", "description": "Id of the configuration field (e.g. 'topology')." },
+            "variants": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "count"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "integer", "description": "Value of the field." },
+                  "count": { "type": "integer", "minimum": 1, "description": "Number of pins / channels for this value." },
+                  "labels": { "type": "array", "items": { "type": "string" }, "description": "Pin labels for this value." }
+                }
+              }
+            }
+          }
+        },
+        "shared_frequency": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether all PWM pins share one frequency (as on the PCA9685)."
+        },
+        "map": {
+          "type": "object",
+          "description": "Optional map of modes to pin numbers (e.g. {'adc': [1, 2, 3, 4], 'dac': [17, 18]}). Absent: every pin supports the 'modes'.",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "integer" }
+          }
+        },
+        "electrical": {
+          "type": "object",
+          "description": "Electrical parameters and limits of the offered pins.",
+          "properties": {
+            "voltage_mV_min": { "type": "number", "default": 0, "description": "Minimum allowed pin voltage in mV." },
+            "voltage_mV_max": { "type": "number", "description": "Maximum allowed pin voltage in mV (e.g. 3300 for 3.3 V, 5000 for 5 V)." },
+            "max_current_mA": { "type": "number", "description": "Maximum current per pin in mA (source / sink)." },
+            "max_total_current_mA": { "type": "number", "description": "Maximum total current of all the chip's pins in mA." },
+            "five_volt_tolerant": { "type": "boolean", "default": false, "description": "Whether the inputs tolerate 5 V on a 3.3 V supply." }
+          },
+          "additionalProperties": false
+        },
+        "roles": {
+          "type": "object",
+          "description": "Roles of individual output pins (e.g. {'0': 'motor_pos', '1': 'motor_neg'} for an H-bridge, or {'0': 'out1', '1': 'out2'}).",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "powerPin": {
+      "type": "object",
+      "required": ["name", "kind"],
+      "description": "A supply or ground terminal of the chip (meta-pin).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the terminal (e.g. 'VCC', 'GND', 'VM', 'VDD', 'AGND')."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["vcc", "gnd", "vin", "vbat", "vref", "nc"],
+          "description": "Supply type: vcc (logic supply), gnd (ground), vin (main / motor supply), vbat (battery), vref (reference voltage)."
+        },
+        "voltage_mV": {
+          "type": "object",
+          "description": "Required voltage range of this terminal in mV.",
+          "properties": {
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "nominal": { "type": "number" }
+          }
+        },
+        "fixed_to": {
+          "type": "string",
+          "description": "The rail the pin is wired to on the PCB, if fixed (e.g. '3.3V', '5.0V', 'GND', 'Rail_A')."
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "providedPower": {
+      "type": "array",
+      "description": "Supply rails the chip provides (e.g. a regulator, a converter, a mux).",
+      "items": {
+        "type": "object",
+        "required": ["rail"],
+        "properties": {
+          "rail": {
+            "type": "string",
+            "description": "Name of the rail (e.g. 'VOUT', 'Rail A')."
+          },
+          "voltage_mV": {
+            "type": "integer",
+            "description": "Nominal voltage in mV."
+          },
+          "max_current_mA": {
+            "type": "integer",
+            "description": "Maximum output current in mA."
+          }
+        }
+      }
+    },
+
+    "side": {
+      "type": "object",
+      "description": "One side of a command (cmd_dir_e): read (direction byte 0x00) or write (0x01). A command with both sides is a mirror: the read answers exactly what the write takes (read.returns == write.args), and its args are the key (pin, channel; empty for module settings).",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Co robi ta strona."
+        },
+        "args": {
+          "type": "object",
+          "required": ["fields"],
+          "description": "The command's input: the C argument struct.",
+          "properties": {
+            "struct": {
+              "type": "string",
+              "description": "Name of the C struct type (e.g. 'servo_trim_t', 'servo_target_t')."
+            },
+            "array": {
+              "type": "boolean",
+              "description": "A sequence of such structs (rows), e.g. a matrix in an answer."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "returns": {
+          "description": "Format of the value the device returns (a single value or a struct with fields).",
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "A single scalar value.",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["u8", "u16", "u32", "i8", "i16", "i32", "float", "boolean", "string", "number"],
+                  "description": "Data type of the returned value."
+                },
+                "unit": {
+                  "type": "string",
+                  "description": "Physical unit of the value (e.g. 'us', 'V', 'A', 'deg')."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Multiplier from the shown unit (unit) to the binary unit on the wire (e.g. 1000 for V/A/W with mV/mA/mW on the wire). The app divides the board's raw value by scale."
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Label of the returned value."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Opis zwracanego wyniku."
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["fields"],
+              "description": "A struct answer with several measurement fields.",
+              "properties": {
+                "struct": {
+                  "type": "string",
+                  "description": "Name of the C struct type (e.g. 'pmon_voltage_t')."
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Etykieta zbiorcza odpowiedzi."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Opis zwracanego rekordu."
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/field"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "command": {
+      "type": "object",
+      "required": ["id", "label"],
+      "description": "A command of the device's driver (RPC): its read and / or write side.",
+      "anyOf": [{"required": ["read"]}, {"required": ["write"]}],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the command (e.g. 'RESET', 'HOME', 'TRIM')."
+        },
+        "op": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Numeric op code of the driver's own command in the firmware (e.g. 0, 1)."
+        },
+        "urgent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Czy polecenie ma priorytet natychmiastowy."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable name of the command (e.g. 'Reset', 'Set trim', 'Read pulse')."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the command does."
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Optional C symbol of the command in the firmware (e.g. 'OWN_SERVO_OP_HOME')."
+        },
+        "pin_scoped": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the command concerns one pin / channel (e.g. setting the level of one pin)."
+        },
+        "read": {
+          "$ref": "#/$defs/side",
+          "description": "Read side: args are the key, returns the answer. With both sides the answer equals write.args (mirror)."
+        },
+        "write": {
+          "$ref": "#/$defs/side",
+          "description": "Write side: args are the value (or the action's arguments); it answers an ACK without data unless returns is given."
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "event": {
+      "type": "object",
+      "required": ["id", "label"],
+      "description": "An asynchronous event the device raises.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier of the event (e.g. 'alert', 'fault', 'ovp', 'ocp')."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name of the event shown in logs and charts."
+        },
+        "description": {
+          "type": "string",
+          "description": "Opis przyczyny zdarzenia."
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "dynamicValueVariant": {
+      "type": "object",
+      "required": ["title", "when"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Name of the value variant (e.g. 'Angle', 'Speed', 'Byte')."
+        },
+        "when": {
+          "type": "array",
+          "description": "When this variant applies.",
+          "items": {
+            "type": "object",
+            "required": ["field", "value"],
+            "properties": {
+              "field": { "type": "string" },
+              "value": {}
+            }
+          }
+        },
+        "unit": { "type": "string" },
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+
+    "busSpec": {
+      "type": "object",
+      "description": "Detailed parameters of the communication bus.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["i2c", "spi", "uart", "can", "1wire", "native"]
+        },
+        "i2c": {
+          "type": "object",
+          "description": "Parametry magistrali I2C.",
+          "properties": {
+            "default_addr": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127,
+              "description": "Default 7-bit I2C address (e.g. 64 for 0x40)."
+            },
+            "address_range": {
+              "type": "object",
+              "properties": {
+                "min": { "type": "integer" },
+                "max": { "type": "integer" }
+              }
+            },
+            "address_pins": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Names of the address pins on the package (e.g. ['A0', 'A1', 'A2'])."
+            },
+            "max_speed_khz": {
+              "type": "integer",
+              "enum": [100, 400, 1000, 3400],
+              "default": 400,
+              "description": "Maximum I2C clock in kHz."
+            }
+          },
+          "additionalProperties": false
+        },
+        "spi": {
+          "type": "object",
+          "description": "Parametry magistrali SPI.",
+          "properties": {
+            "mode": {
+              "type": "integer",
+              "enum": [0, 1, 2, 3],
+              "default": 0,
+              "description": "SPI mode (CPOL/CPHA): 0, 1, 2 or 3."
+            },
+            "max_speed_hz": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum SCK clock in Hz (e.g. 10000000 for 10 MHz)."
+            },
+            "bit_order": {
+              "type": "string",
+              "enum": ["msb_first", "lsb_first"],
+              "default": "msb_first"
+            }
+          },
+          "additionalProperties": false
+        },
+        "uart": {
+          "type": "object",
+          "description": "Parametry magistrali UART.",
+          "properties": {
+            "baudrate_default": { "type": "integer", "default": 115200 },
+            "baudrates_supported": {
+              "type": "array",
+              "items": { "type": "integer" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "preset": {
+      "type": "object",
+      "required": ["id", "label", "values"],
+      "description": "Profil konfiguracyjny (preset).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier of the preset (e.g. 'sg90', 'continuous_360', 'led_pwm')."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name shown in the UI (e.g. 'Micro Servo (SG90)')."
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the hardware variant."
+        },
+        "gpio": {
+          "type": "string",
+          "description": "The preset is for one chip's pins: the descriptor id of the board's own pins device it needs (e.g. 'esp32_gpio'); not offered on another board."
+        },
+        "values": {
+          "type": "object",
+          "description": "Preset values of the 'config' fields.",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "diagnosticFlag": {
+      "type": "object",
+      "required": ["id", "label"],
+      "description": "A fault or diagnostic flag of the device.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier of the flag (e.g. 'otw', 'ots', 'ocp', 'uvlo', 'open_load')."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable name of the fault / state (e.g. 'Overtemperature (OTW)', 'Short circuit (OCP)')."
+        },
+        "description": {
+          "type": "string",
+          "description": "What causes it and what it does."
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["info", "warning", "error", "critical"],
+          "default": "error",
+          "description": "Severity of the fault for UI indicators."
+        },
+        "bit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Numer bitu w rejestrze diagnostycznym."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

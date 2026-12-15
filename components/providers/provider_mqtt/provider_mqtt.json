@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../templates/provider.schema.json",
+  "$schema": "../../../schemas/provider.schema.json",
   "schemaVersion": 1,
   "kind": "provider-definition",
   "id": "mqtt",

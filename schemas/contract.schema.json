@@ -1,0 +1,551 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runit.local/schema/contract.schema.json",
+  "title": "runIT Contract and System Service Definition",
+  "description": "A declarative definition of a runIT device contract or system service (e.g. DEVICE, IO, SESSION, BLE): its commands, their arguments and answers, and its events.",
+  "type": "object",
+  "required": [
+    "id"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path to the JSON Schema this file is validated against."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "default": 3,
+      "description": "Version of the contract descriptor format (3: the declarative format)."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "contract-definition",
+        "class-definition",
+        "service-definition"
+      ],
+      "default": "contract-definition",
+      "description": "Kind of document: 'contract-definition', 'class-definition' or 'service-definition'."
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "device",
+        "system"
+      ],
+      "default": "device",
+      "description": "Scope: 'device' (a contract that devices implement) or 'system' (a system service, one per board)."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+      "description": "Identifier of the contract, interface class or system service (e.g. 'IO', 'DEVICE', 'SESSION', 'BLE').",
+      "examples": ["IO", "DEVICE", "PINS", "POWER_MONITOR", "POWER_VREG", "HBRIDGE", "STREAM", "BLE", "PROJECT"]
+    },
+    "contract_id": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Contract number: the high byte of the op in a frame (op = contract_id << 8 | the contract's op), the number of its module (MODULE_ID_*): 1 for IO, 5 for HBRIDGE, 47 for DEVICE. A device contract (scope device) is addressed through the device router; a service with both router_key and contract_id (e.g. PROVIDER) uses the same frame: [dir][id u8][op u16]."
+    },
+    "router_key": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255,
+      "description": "The router key in the firmware: the number of its module (MODULE_ID_*, e.g. 38 for SYS, 42 for WATCH, 45 for BLE), the first byte of a request."
+    },
+    "alias": {
+      "type": "string",
+      "description": "Readable name of the contract shown in the UI (e.g. 'Inputs and outputs (IO)').",
+      "examples": ["Inputs and outputs (IO)", "Basic device operations", "Regulator zasilania"]
+    },
+    "description": {
+      "type": "string",
+      "description": "What the contract is for and what it provides."
+    },
+    "category": {
+      "type": "string",
+      "description": "Functional category of the contract (e.g. 'gpio', 'power', 'motor', 'sensors', 'system')."
+    },
+    "tags": {
+      "type": "array",
+      "description": "Tags for filtering contracts.",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "record": {
+      "type": "string",
+      "description": "Settings of the whole service kept as one record (a member of the 'settings_record' group in enums.json, e.g. 'SYS_ACTIONS_ID_BLE'): the app stores the service's frames (e.g. creation and bindings) in it as a section of the project, replayed at every project start."
+    },
+    "commands": {
+      "type": "array",
+      "description": "The commands the contract requires or offers.",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "events": {
+      "type": "array",
+      "description": "Asynchronous events raised by devices that implement this contract (e.g. edges, OVP/OCP faults, alarms).",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "additionalProperties": false,
+
+  "$defs": {
+    "side": {
+      "type": "object",
+      "description": "One side of a command (cmd_dir_e): read (direction byte 0x00) or write (0x01). A command with both sides is a mirror: the read answers exactly what the write takes (read.returns == write.args), and its args are the key (pin, channel; empty for module settings).",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Co robi ta strona."
+        },
+        "args": {
+          "type": "object",
+          "required": ["fields"],
+          "description": "The command's input: the C argument struct.",
+          "properties": {
+            "struct": {
+              "type": "string",
+              "description": "Name of the C struct type (e.g. 'io_level_args_t')."
+            },
+            "array": {
+              "type": "boolean",
+              "description": "A sequence of such structs (rows), e.g. a matrix in an answer."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "returns": {
+          "$ref": "#/$defs/commandReturn"
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "command": {
+      "type": "object",
+      "required": ["id"],
+      "description": "A command of the contract: its read and / or write side.",
+      "anyOf": [{"required": ["read"]}, {"required": ["write"]}],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the command (e.g. 'LEVEL', 'TOGGLE', 'PWM_DUTY', 'VOLTAGE')."
+        },
+        "op": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Numeric op code of the command in the firmware (e.g. 1 for TOGGLE). Optional when commands are numbered in order."
+        },
+        "urgent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the command is urgent (skips the normal queue and sets the urgent bit in the frame)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable name of the command (e.g. 'Set level', 'Read level')."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the command does."
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Optional C symbol of the command in the firmware (e.g. 'CONTRACT_IO_OP_LEVEL')."
+        },
+        "pin_scoped": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the command is addressed to one pin / channel of the device."
+        },
+        "record": {
+          "type": "string",
+          "description": "Settings record (a member of the 'settings_record' group in enums.json, e.g. 'SYS_ACTIONS_ID_LOG'): the app stores this command's frame as the project section with that ID, so the setting comes back at every project start. Without it the board keeps the setting itself (the write applies at once)."
+        },
+        "read": {
+          "$ref": "#/$defs/side",
+          "description": "Read side: args are the key, returns the answer. With both sides the answer equals write.args (mirror)."
+        },
+        "write": {
+          "$ref": "#/$defs/side",
+          "description": "Write side: args are the value (or the action's arguments); it answers an ACK without data unless returns is given."
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "returnLead": {
+      "type": "object",
+      "required": ["id", "raw_type"],
+      "description": "A number at the start of the answer (e.g. a u8 count), followed by rows (array: true) to the end of the answer. The app decodes it as a field with this id next to the rows.",
+      "properties": {
+        "id": { "type": "string", "description": "Identifier of the number (e.g. 'count', 'total')." },
+        "raw_type": { "type": "string", "enum": ["u8", "u16", "u32"] },
+        "label": { "type": "string" },
+        "description": { "type": "string", "description": "What the number says (e.g. all records, when fewer rows follow)." }
+      },
+      "additionalProperties": false
+    },
+
+    "commandReturn": {
+      "description": "Format of the value a contract command returns (a scalar or a struct).",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A single scalar value or an array of values.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "float", "double", "boolean", "string", "number", "bytes"],
+              "description": "Data type of the returned value."
+            },
+            "array": {
+              "type": "boolean",
+              "description": "Whether an array of values of this type is returned."
+            },
+            "lead": {
+              "$ref": "#/$defs/returnLead"
+            },
+            "unit": {
+              "type": "string",
+              "description": "Physical unit of the value (e.g. 'V', 'A', 'W', '%', 'us', 'deg', 'C')."
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Multiplier from the shown unit (unit) to the binary unit on the wire (e.g. 1000 for V/A/W with mV/mA/mW on the wire). The app divides the board's raw value by scale."
+            },
+            "display": {
+              "type": "string",
+              "enum": ["pin_mask"],
+              "description": "How the app shows the number: 'pin_mask' is a mask of the device's pins (bit n = pin n), shown as a list of pins."
+            },
+            "label": {
+              "type": "string",
+              "description": "Etykieta zwracanego wyniku."
+            },
+            "description": {
+              "type": "string",
+              "description": "Opis zwracanego wyniku."
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/choiceOption"
+              }
+            }
+          },
+          "required": ["type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["fields"],
+          "description": "A struct answer with several fields.",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "struct": {
+              "type": "string",
+              "description": "Name of the C struct type (e.g. 'pmon_voltage_t')."
+            },
+            "size": {
+              "type": "integer"
+            },
+            "array": {
+              "type": "boolean"
+            },
+            "lead": {
+              "$ref": "#/$defs/returnLead"
+            },
+            "label": {
+              "type": "string",
+              "description": "Etykieta zbiorcza odpowiedzi."
+            },
+            "description": {
+              "type": "string",
+              "description": "Opis zwracanego rekordu."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/field"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+
+    "event": {
+      "type": "object",
+      "required": ["id"],
+      "description": "An asynchronous event raised by devices under this contract.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier of the event (e.g. 'RISING', 'FALLING', 'ALERT', 'FAULT', 'OVP', 'OCP')."
+        },
+        "code": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Event tag in the firmware: EVT_TAG(the contract's module, code), e.g. 0x00010001 for IO's RISING. This is the filter value of the ON_EVENT block."
+        },
+        "event": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Indeks zdarzenia w ramach kontraktu (0, 1, 2...)."
+        },
+        "symbol": {
+          "type": "string",
+          "description": "C symbol of the event in the firmware (e.g. 'IO_EV_RISING')."
+        },
+        "notify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the firmware pushes the event as a notification on its own."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable name of the event (e.g. 'Rising edge')."
+        },
+        "description": {
+          "type": "string",
+          "description": "When the event is raised."
+        },
+        "pin_scoped": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the event concerns one pin / channel."
+        },
+        "channel": {
+          "type": ["integer", "string"],
+          "description": "Default or reference channel of the event."
+        },
+        "value": {
+          "type": "object",
+          "description": "What the number the event carries means.",
+          "properties": {
+            "description": { "type": "string" },
+            "unit": { "type": "string" },
+            "type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "payload": {
+          "description": "Data the event carries.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "field": {
+      "type": "object",
+      "required": ["id", "type"],
+      "description": "Definition of one command argument or configuration field.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identifier of the field (e.g. 'level', 'duty', 'voltage', 'pin')."
+        },
+        "label": {
+          "type": "string",
+          "description": "Readable label shown to the user in a UI form."
+        },
+        "description": {
+          "type": "string",
+          "description": "Help text for the field."
+        },
+        "type": {
+          "type": "string",
+          "description": "Field type, for the UI and for form validation.",
+          "enum": [
+            "number",
+            "integer",
+            "boolean",
+            "string",
+            "choice",
+            "enum",
+            "pin",
+            "device",
+            "bitmask",
+            "channel"
+          ]
+        },
+        "index_enum": {
+          "type": "string",
+          "description": "An array field whose element i belongs to the member with value i of this enum group (e.g. 'sys_power_kind_e'): the app labels the columns with it."
+        },
+        "enum": {
+          "type": "string",
+          "description": "For type='enum': the name of an enum group in the generated enums.json (e.g. 'sys_io_mode_e'). The values' aliases come from there.",
+          "examples": ["sys_io_mode_e"]
+        },
+        "raw_type": {
+          "type": "string",
+          "description": "Low-level binary type of the field in the C struct (e.g. 'u8', 'u16', 'float'). The binary encoders rely on it.",
+          "enum": [
+            "u8",
+            "i8",
+            "u16",
+            "i16",
+            "u32",
+            "i32",
+            "u64",
+            "i64",
+            "float",
+            "double",
+            "bytes",
+            "string"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rozmiar pola w bajtach w strukturze C (opcjonalny, wyliczany z raw_type)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Offset bajtowy pola w strukturze C (opcjonalny, wyliczany sekwencyjnie)."
+        },
+        "bits": {
+          "type": "array",
+          "description": "For type='bitmask': the bits the field shows (named, clickable). A bit not listed is not offered in the UI.",
+          "items": {
+            "type": "object",
+            "required": ["bit", "label"],
+            "properties": {
+              "bit": { "type": "integer", "minimum": 0, "maximum": 63, "description": "Bit number (0 = least significant)." },
+              "label": { "type": "string", "description": "Name of the bit in the UI (e.g. 'Channel 1')." }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pin_ref": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the field refers to a pin of another device (in C a sys_io_pin_t struct)."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Physical unit (e.g. '%', 'V', 'A', 'W', 'Hz', 'us', 'deg')."
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Multiplier from the shown unit (unit) to the binary unit on the wire (e.g. 1000 for V/A/W with mV/mA/mW on the wire). min, max, step and default are in the shown unit."
+        },
+        "default": {
+          "description": "Default value of the field."
+        },
+        "min": {
+          "type": "number",
+          "description": "Minimum value (numeric types)."
+        },
+        "max": {
+          "type": "number",
+          "description": "Maximum value (numeric types)."
+        },
+        "step": {
+          "type": "number",
+          "description": "Step of a slider or a number field."
+        },
+        "control": {
+          "type": "string",
+          "enum": ["slider", "switch"],
+          "description": "How the app may replace the field when the user allows it (App settings): 'slider' for type='number' with min and max (a slider over the range), 'switch' for type='choice' with exactly two options (a switch: the first option off, the second on). Without it the field stays a number field or a list."
+        },
+        "display": {
+          "type": "string",
+          "enum": ["hex", "pin_mask"],
+          "description": "How the app shows and takes a whole number: 'hex' in hexadecimal, like an address or a register (0x46); 'pin_mask' is a mask of the device's pins (bit n = pin n), shown as a list of pins. The wire value is the same."
+        },
+        "options": {
+          "type": "array",
+          "description": "Options of a 'choice' or 'enum' field.",
+          "items": {
+            "$ref": "#/$defs/choiceOption"
+          }
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the field is optional."
+        },
+        "requires": {
+          "type": "string",
+          "description": "Mode the pin must have when the field is of type 'pin' (e.g. 'output', 'pwm', 'adc', 'input')."
+        },
+        "pin_state": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["unconfigured", "configured", "input", "output", "pwm", "adc", "dac"] },
+          "description": "For the 'pin' field of a device pin command: the state the pin must be in when the command runs (any listed one will do). unconfigured: no mode yet; configured: any mode; input / output / pwm / adc / dac: a mode of that kind (input: digital inputs, output: digital outputs). The app offers only such pins, so the command does not fail."
+        },
+        "requires_contract": {
+          "type": "string",
+          "description": "Contract the device must implement when the field is of type 'device' (e.g. 'POWER_VREG')."
+        },
+        "enabled_when": {
+          "type": "object",
+          "description": "When the field is active in a UI form: a map field_id -> expected value (or a list of values). When it does not hold, the field is disabled.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": ["integer", "number", "string", "boolean"] },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": ["integer", "number", "string", "boolean"] }
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "choiceOption": {
+      "type": "object",
+      "required": ["label", "value"],
+      "description": "One option of a 'choice' or 'enum' field.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Text shown in the UI list (e.g. 'High', '50 Hz')."
+        },
+        "value": {
+          "description": "Value sent to the device (a number, text or boolean).",
+          "type": ["integer", "number", "string", "boolean"]
+        },
+        "description": {
+          "type": "string",
+          "description": "Dodatkowy opis opcji."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
+

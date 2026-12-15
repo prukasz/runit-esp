@@ -1,0 +1,374 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runit.local/schema/errors.schema.json",
+  "title": "runIT Error Catalog Definition",
+  "description": "Catalogue of runIT errors, generated from the firmware's ERR_*_MAP maps (generate_errors.py) and from the errors_<module>.json files (message templates, field meanings). It lets the app decode an error record (router_err_record), build the user message and attach the error to devices, pins, channels, variables, accessors and blocks.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "severities",
+    "id_kinds",
+    "esp_errs",
+    "wifi_reasons",
+    "modules"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path to the JSON Schema this file is validated against."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "default": 4,
+      "description": "Version of the error descriptor format."
+    },
+    "kind": {
+      "type": "string",
+      "const": "errors",
+      "default": "errors",
+      "description": "Typ dokumentu w systemie runIT: 'errors'."
+    },
+    "severities": {
+      "type": "object",
+      "description": "Error severities defined in errors.h.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      }
+    },
+    "id_kinds": {
+      "type": "object",
+      "description": "Kinds of identifiers (the fields' id_kind): what a number in a field means. A kind with `scope` is numbered within an instance of another kind (a device's pin).",
+      "propertyNames": {
+        "$ref": "#/$defs/idKind"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "alias"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "Name of the kind for the user."
+          },
+          "description": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/$defs/idKind",
+            "description": "Kind of the instance within which this identifier is numbered."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "hex"
+            ],
+            "description": "How to show the number when the instance has no name: hex = hexadecimal."
+          },
+          "set_of": {
+            "$ref": "#/$defs/idKind",
+            "description": "The field is a set of bits: bit i is instance i of this kind (the devices whose bits are set)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "esp_errs": {
+      "type": "array",
+      "description": "Names of esp_err_t codes (fields of kind esp_err), by value: the esp_err_to_name.c table of the ESP-IDF the firmware is built with.",
+      "items": {
+        "type": "object",
+        "required": [
+          "value",
+          "name"
+        ],
+        "properties": {
+          "value": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^ESP_"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "wifi_reasons": {
+      "type": "array",
+      "description": "Reasons the Wi-Fi station lost the network (the last error in sys_wifi's STATUS), by value: wifi_err_reason_t from esp_wifi_types_generic.h of the ESP-IDF the firmware is built with.",
+      "items": {
+        "type": "object",
+        "required": [
+          "value",
+          "name"
+        ],
+        "properties": {
+          "value": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^WIFI_REASON_"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "modules": {
+      "type": "array",
+      "description": "Modules that raise errors.",
+      "items": {
+        "$ref": "#/$defs/module"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "module": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "symbol",
+        "tags"
+      ],
+      "description": "An error module (MODULE_ID_DECLARE).",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Numeric module identifier in the firmware (the high 16 bits of an error tag)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Readable name of the module: its MODULE_ID_ without the prefix (e.g. 'SYS_DEVICE', 'IO', 'ROUTER')."
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^MODULE_ID_[A-Z0-9_]+$",
+          "description": "Number of the module in the firmware, MODULE_ID_<NAME> (e.g. 'MODULE_ID_SYS_DEVICE'; MODULE_ID_CORE = 0)."
+        },
+        "source_file": {
+          "type": "string",
+          "description": "Relative path to the C header that defines the error map."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Error codes registered in this module.",
+          "items": {
+            "$ref": "#/$defs/tag"
+          }
+        },
+        "texts_file": {
+          "type": "string",
+          "description": "Relative path to errors_<module>.json: message templates and field meanings."
+        }
+      },
+      "additionalProperties": false
+    },
+    "tag": {
+      "type": "object",
+      "required": [
+        "code",
+        "tag",
+        "name",
+        "severity",
+        "size",
+        "fields",
+        "message"
+      ],
+      "description": "One error code of the module.",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Local error code in the module (the low 16 bits of an error tag)."
+        },
+        "tag": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Full 32-bit error tag on the wire: (module.id << 16) | code."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^ERR_[A-Z0-9_]+$",
+          "description": "Symbolic C name of the error (e.g. 'ERR_DEV_NOT_FOUND', 'ERR_DEV_BAD_PIN')."
+        },
+        "severity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Severity: 0=NONE (route context), 1=LOW, 2=MEDIUM, 3=HIGH, 4=CRITICAL."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total size in bytes of the packed data struct attached to the error."
+        },
+        "description": {
+          "type": "string",
+          "description": "Cause of the error, taken from the comment in the C code."
+        },
+        "fields": {
+          "type": "array",
+          "description": "Diagnostic data fields sent with this error.",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "User message template (errors_<module>.json). {field} inserts the field's value: the instance name for a field with id_kind, the member's alias for a field with enum_ref, the number with its unit otherwise."
+        },
+        "hint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the user can do (errors_<module>.json), with {field} as in message."
+        },
+        "context": {
+          "type": "boolean",
+          "const": true,
+          "description": "A context node (severity NONE): it says where in the chain the error is (a route step, a device, an action), not what went wrong."
+        }
+      },
+      "additionalProperties": false
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "offset",
+        "size"
+      ],
+      "description": "A binary field of the error's struct.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the field in the C struct (e.g. 'id', 'pin', 'bus', 'len', 'code')."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "u8",
+            "i8",
+            "u16",
+            "i16",
+            "u32",
+            "i32",
+            "u64",
+            "i64",
+            "f32",
+            "chars"
+          ],
+          "description": "Niski binarny typ danych."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte offset of the field from the start of the error's payload."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rozmiar pola w bajtach."
+        },
+        "enum_ref": {
+          "type": "string",
+          "description": "Optional name of the related enum type in the firmware."
+        },
+        "id_kind": {
+          "$ref": "#/$defs/idKind",
+          "description": "What the number in the field means: the UI uses it to attach the error to a device, pin, variable or block."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "hex"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "description": "Optional physical unit of the value (e.g. 'Hz', 'mV', 'mA', 'B')."
+        },
+        "of": {
+          "type": "string",
+          "description": "For a kind with `scope`: the field of this error holding the instance within which this identifier counts (pin `pin` of device `id`)."
+        },
+        "id_kind_by": {
+          "type": "object",
+          "description": "Identifier kind that depends on the value of another field (with enum_ref): `kinds` by that field's value.",
+          "required": [
+            "field",
+            "kinds"
+          ],
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "kinds": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[0-9]+$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/idKind"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "idKind": {
+      "type": "string",
+      "enum": [
+        "device",
+        "device_type",
+        "device_op",
+        "pin",
+        "channel",
+        "i2c_address",
+        "vm_object",
+        "vm_accessor",
+        "vm_block",
+        "vm_block_input",
+        "vm_block_output",
+        "vm_block_enable",
+        "vm_block_type",
+        "vm_op",
+        "action",
+        "project_section",
+        "router_key",
+        "router_op",
+        "peer",
+        "board",
+        "port",
+        "event",
+        "device_set",
+        "link",
+        "transport",
+        "ble_uuid",
+        "stream",
+        "contract",
+        "error_tag",
+        "esp_err"
+      ],
+      "description": "Rodzaj identyfikatora (id_kinds)."
+    }
+  }
+}

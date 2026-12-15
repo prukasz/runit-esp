@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../../../templates/vm-block.schema.json",
+  "$schema": "../../../../../schemas/vm-block.schema.json",
   "schemaVersion": 3,
   "kind": "vm-block",
   "id": "for",
