@@ -1,0 +1,3 @@
+#include "cmd.h"
+
+ERR_MODULE_DEFINE(MODULE_ID_CMD, ERR_CMD_MAP)

@@ -1,0 +1,704 @@
+/**
+ * @file sys_mqtt_link.c
+ * @brief The board's MQTT link (DESIGN.md): the worker keeps TCP and the MQTT session up while Wi-Fi is connected, publishes what the
+ * channels queue and hands what comes in to the channel whose topic it is. Only the lock is static: the worker's stack
+ * is made by the first connect, the send queues when the link is first online, so a board that never starts MQTT holds
+ * neither. The worker sleeps while the link is not wanted and offline.
+ */
+#include "sys_mqtt_link.h"
+#include "sys_mqtt_topic.h"
+
+#include "board_id.h"
+#include "board_time.h"
+#include "cmd.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "kconfig/sys_mqtt.h"
+#include "sys_tcp.h"
+#include "sys_wifi.h"
+#include "utils.h"
+
+/* OFFLINE until the next try with Wi-Fi connected; CONNECTING: socket open, CONNECT sent, waiting for the CONNACK. */
+typedef enum {
+    SYS_MQTT_LINK_STATE_OFFLINE = 0,
+    SYS_MQTT_LINK_STATE_CONNECTING,
+    SYS_MQTT_LINK_STATE_ONLINE
+} sys_mqtt_link_conn_state_t;
+
+/* A publish topic ending in "/+" takes on the way out the level the last "+" of the subscribe filter took from the
+ * last message in (a session's id), so each reply goes to the one it answers. */
+#define MQTT_PEER_MAX 24u
+
+typedef struct {
+    char pub_topic[SYS_MQTT_LINK_TOPIC_MAX];
+    char sub_topic[SYS_MQTT_LINK_TOPIC_MAX];
+    char peer[MQTT_PEER_MAX]; /* the level the filter's last "+" took from the last message in; "" until one comes */
+    sys_mqtt_link_rx_t rx;
+    void *ctx;
+    uint8_t id;
+    bool in_use;
+} sys_mqtt_link_channel_t;
+
+typedef struct {
+    sys_mqtt_client_t mqtt; /* the link's own: nothing else reaches it */
+    char broker_host[SYS_MQTT_LINK_HOST_MAX];
+    uint16_t broker_port;
+    sys_mqtt_link_channel_t channels[CONFIG_SYS_MQTT_PROVIDERS_MAX];
+    RingbufHandle_t tx_rb;     /* NULL until the link is first online; then for good (atomic: senders read it) */
+    RingbufHandle_t urgent_rb; /* made with tx_rb, before it */
+    TaskHandle_t worker_task; /* NULL until the first connect; then for good */
+    sys_mqtt_link_conn_state_t state; /* the worker's only */
+    uint64_t retry_at_ms; /* OFFLINE tries again from then */
+    bool is_online;
+    bool connect_enabled;
+    bool initialized;
+} sys_mqtt_link_t;
+
+#define TAG "mqtt"
+
+U_MUTEX_DEFINE(g_mqtt_link_lock); /* the channels, the broker, is_online */
+
+static U_PSRAM_BSS sys_mqtt_link_t s_mgr;
+
+/* The socket to the broker, the client's transport; the worker's only. */
+static sys_tcp_t s_sock = SYS_TCP_CLOSED;
+
+static int tcp_send(void *ctx, const uint8_t *data, size_t len)
+{
+    return sys_tcp_send(ctx, data, len);
+}
+
+static int tcp_receive(void *ctx, uint8_t *buf, size_t max_len)
+{
+    return sys_tcp_receive(ctx, buf, max_len);
+}
+
+static const sys_mqtt_transport_ops_t s_tcp_ops = { .send = tcp_send, .receive = tcp_receive };
+
+static void step(void);
+static void on_message(void *ctx, const char *topic, size_t topic_len, const uint8_t *payload, size_t payload_len);
+
+static void mqtt_worker_task(void *arg)
+{
+    (void)arg;
+    while (s_mgr.initialized) {
+        step();
+        /* Not wanted and offline: nothing to do until a connect or a send wakes it. */
+        bool idle = !s_mgr.connect_enabled && s_mgr.state == SYS_MQTT_LINK_STATE_OFFLINE;
+        (void)ulTaskNotifyTake(pdTRUE, idle ? portMAX_DELAY : MSEC(CONFIG_SYS_MQTT_POLL_MS));
+    }
+    vTaskDelete(NULL); /* a FreeRTOS task never returns */
+}
+
+static bool broker_ok(const char *host, uint16_t port)
+{
+    return host != NULL && host[0] != '\0' && strlen(host) < SYS_MQTT_LINK_HOST_MAX && port != 0u;
+}
+
+/* `topic` as a channel's publish (`pub`) or subscribe topic; "" = none. */
+static err_h check_topic(const char *topic, bool pub)
+{
+    if (topic == NULL) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+    size_t len = strlen(topic);
+    if (len >= SYS_MQTT_LINK_TOPIC_MAX) {
+        return ERR_NEW(ERR_MQTT_TOPIC_TOO_LONG, .len = (uint16_t)len,
+                       .max_len = (uint16_t)(SYS_MQTT_LINK_TOPIC_MAX - 1u));
+    }
+    if (pub ? !sys_mqtt_topic_pub_ok(topic) : !sys_mqtt_topic_filter_ok(topic)) {
+        return ERR_NEW(ERR_MQTT_BAD_TOPIC);
+    }
+    return NULL;
+}
+
+/* `src` into `buf` of `max_len` bytes, its NUL included. */
+static err_h copy_out(const char *src, char *buf, size_t max_len)
+{
+    size_t needed = strlen(src) + 1u;
+    if (needed > max_len) {
+        return ERR_NEW(ERR_MQTT_BUFFER_FULL, .needed_len = (uint32_t)needed, .buffer_len = (uint32_t)max_len);
+    }
+    memcpy(buf, src, needed);
+    return NULL;
+}
+
+/* The send queues, made once, on the worker, when the link is first online: nothing is queued before. */
+static err_h make_queues(void)
+{
+    if (s_mgr.tx_rb != NULL) {
+        return NULL;
+    }
+    if (s_mgr.urgent_rb == NULL) {
+        s_mgr.urgent_rb = xRingbufferCreate(CONFIG_SYS_MQTT_URGENT_RB_SIZE, RINGBUF_TYPE_NOSPLIT);
+    }
+    RingbufHandle_t tx = s_mgr.urgent_rb != NULL ? xRingbufferCreate(CONFIG_SYS_MQTT_TX_RB_SIZE, RINGBUF_TYPE_NOSPLIT)
+                                                 : NULL;
+    if (tx == NULL) {
+        return ERR_NEW(ERR_MQTT_NO_MEM);
+    }
+    __atomic_store_n(&s_mgr.tx_rb, tx, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+/* Channel `id`, NULL when it is not open. The API on a channel is called by its provider only while it is open (the
+ * registry removes a provider only after its create succeeded, and calls its `in` no more once removing it): there it
+ * is always found; only the worker, with an id read from the queue, may find none. */
+static sys_mqtt_link_channel_t *find_channel_locked(uint8_t id)
+{
+    for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+        if (s_mgr.channels[i].in_use && s_mgr.channels[i].id == id) {
+            return &s_mgr.channels[i];
+        }
+    }
+    return NULL;
+}
+
+/* A free channel, NULL when all are in use; the registry's ids are unique, so `id` is never open already. */
+static sys_mqtt_link_channel_t *free_channel_locked(void)
+{
+    for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+        if (!s_mgr.channels[i].in_use) {
+            return &s_mgr.channels[i];
+        }
+    }
+    return NULL;
+}
+
+/* The readers of every channel whose subscribe filter `topic` (`len` bytes, no NUL) matches, into `rx` / `ctx`, their
+ * count returned; each such channel takes the level of its filter's last "+" as its peer ("" when it has none or the
+ * level does not fit). */
+static size_t find_readers(const char *topic, size_t len, sys_mqtt_link_rx_t *rx, void **ctx)
+{
+    size_t count = 0u;
+    U_MUTEX_GUARD(g_mqtt_link_lock);
+    for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+        sys_mqtt_link_channel_t *ch = &s_mgr.channels[i];
+        const char *level = NULL;
+        size_t level_len = 0u;
+        if (!ch->in_use || ch->sub_topic[0] == '\0' ||
+            !sys_mqtt_topic_matches(ch->sub_topic, topic, len, &level, &level_len)) {
+            continue;
+        }
+        if (level_len >= MQTT_PEER_MAX) {
+            level_len = 0u;
+        }
+        if (level_len != 0u) {
+            memcpy(ch->peer, level, level_len);
+        }
+        ch->peer[level_len] = '\0';
+        rx[count] = ch->rx;
+        ctx[count] = ch->ctx;
+        count++;
+    }
+    return count;
+}
+
+/* Whether a channel other than `self` hears `filter`: its subscription is shared, subscribed once and kept while one
+ * of them hears it. */
+static bool sub_shared_locked(const char *filter, const sys_mqtt_link_channel_t *self)
+{
+    for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+        const sys_mqtt_link_channel_t *ch = &s_mgr.channels[i];
+        if (ch != self && ch->in_use && strcmp(ch->sub_topic, filter) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The link's state, kept and told to every channel's reader. */
+static void set_connection_state(bool online)
+{
+    sys_mqtt_link_rx_t rx[CONFIG_SYS_MQTT_PROVIDERS_MAX];
+    void *ctx[CONFIG_SYS_MQTT_PROVIDERS_MAX];
+    size_t count = 0u;
+
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        s_mgr.is_online = online;
+        for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+            if (s_mgr.channels[i].in_use) {
+                rx[count] = s_mgr.channels[i].rx;
+                ctx[count] = s_mgr.channels[i].ctx;
+                count++;
+            }
+        }
+    }
+
+    for (size_t i = 0u; i < count; i++) {
+        rx[i](ctx[i], NULL, online ? 1u : 0u);
+    }
+}
+
+/* Offline, told to the channels, and the socket closed. */
+static void close_session(void)
+{
+    set_connection_state(false);
+    sys_tcp_close(&s_sock);
+}
+
+/* A failure: reported, the session closed, tried again after the backoff. */
+static void retry_later(err_h err)
+{
+    if (err != NULL) {
+        err_report(err);
+    }
+    close_session();
+    s_mgr.state = SYS_MQTT_LINK_STATE_OFFLINE;
+    s_mgr.retry_at_ms = board_time_uptime_ms() + CONFIG_SYS_MQTT_RECONNECT_BACKOFF_MS;
+}
+
+/* A channel's subscribe filter changed from `old_sub` to `new_sub`, online: each "" or shared with another channel is
+ * left as it is at the broker. */
+static err_h sync_sub_topic_online(const char *old_sub, bool unsub, const char *new_sub, bool sub)
+{
+    if (unsub) {
+        ERR_TRY(sys_mqtt_client_unsubscribe(&s_mgr.mqtt, old_sub, NULL));
+    }
+    if (sub) {
+        return sys_mqtt_client_subscribe(&s_mgr.mqtt, new_sub, on_message, &s_mgr, NULL);
+    }
+    return NULL;
+}
+
+/* Channel `id`'s publish topic, its "/+" level filled; false when it has none (or no peer yet). */
+static bool lookup_pub_topic(uint8_t id, char *out_topic, size_t out_sz)
+{
+    U_MUTEX_GUARD(g_mqtt_link_lock);
+    const sys_mqtt_link_channel_t *ch = find_channel_locked(id);
+    if (ch == NULL || ch->pub_topic[0] == '\0') {
+        return false;
+    }
+    if (!sys_mqtt_topic_is_wild(ch->pub_topic)) {
+        memcpy(out_topic, ch->pub_topic, out_sz);
+        return true;
+    }
+    /* "a/b/+" with the level of the last message in. */
+    size_t head = strlen(ch->pub_topic) - 1u;
+    if (ch->peer[0] == '\0' || head + strlen(ch->peer) >= out_sz) {
+        return false;
+    }
+    memcpy(out_topic, ch->pub_topic, head);
+    strcpy(&out_topic[head], ch->peer);
+    return true;
+}
+
+static err_h drain_ringbuf(RingbufHandle_t rb)
+{
+    size_t item_len = 0u;
+    void *item = xRingbufferReceive(rb, &item_len, NO_WAIT);
+    while (item != NULL) {
+        /* An item: the topic, its NUL, the payload (enqueue). */
+        const char *topic = (const char *)item;
+        size_t head = strlen(topic) + 1u;
+        err_h pub_err = sys_mqtt_client_publish(&s_mgr.mqtt, topic, (const uint8_t *)item + head, item_len - head);
+
+        vRingbufferReturnItem(rb, item);
+        if (pub_err != NULL) {
+            return pub_err;
+        }
+        item = xRingbufferReceive(rb, &item_len, NO_WAIT);
+    }
+    return NULL;
+}
+
+static err_h subscribe_all_active(void)
+{
+    char topics[CONFIG_SYS_MQTT_PROVIDERS_MAX][SYS_MQTT_LINK_TOPIC_MAX];
+    size_t count = 0u;
+
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        for (size_t i = 0u; i < CONFIG_SYS_MQTT_PROVIDERS_MAX; i++) {
+            const sys_mqtt_link_channel_t *ch = &s_mgr.channels[i];
+            bool seen = false; /* a filter shared by channels is subscribed once */
+            for (size_t k = 0u; k < count && !seen; k++) {
+                seen = strcmp(topics[k], ch->sub_topic) == 0;
+            }
+            if (ch->in_use && ch->sub_topic[0] != '\0' && !seen) {
+                memcpy(topics[count], ch->sub_topic, sizeof(topics[count]));
+                count++;
+            }
+        }
+    }
+
+    for (size_t i = 0u; i < count; i++) {
+        err_h err = sys_mqtt_client_subscribe(&s_mgr.mqtt, topics[i], on_message, &s_mgr, NULL);
+        if (err != NULL) {
+            return err;
+        }
+    }
+    return NULL;
+}
+
+/* The socket, then CONNECT. */
+static err_h open_session(void)
+{
+    char host[SYS_MQTT_LINK_HOST_MAX];
+    uint16_t port = 0u;
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        memcpy(host, s_mgr.broker_host, sizeof(host));
+        port = s_mgr.broker_port;
+    }
+
+    /* The client's id is the board's name, as it is now. */
+    char name[BOARD_NAME_SIZE];
+    board_name(name);
+    ERR_TRY(sys_mqtt_client_set_client_id(&s_mgr.mqtt, name));
+    ERR_TRY(sys_tcp_open(&s_sock, host, port, CONFIG_SYS_MQTT_CONNECT_TIMEOUT_MS));
+    return sys_mqtt_client_connect(&s_mgr.mqtt);
+}
+
+static void step_offline(void)
+{
+    /* Wi-Fi is wanted by the app or the boot, never by the link: it waits for it, with no timeout. */
+    if (board_time_uptime_ms() < s_mgr.retry_at_ms || !sys_wifi_is_connected()) {
+        return;
+    }
+
+    err_h err = open_session();
+    if (err != NULL) {
+        retry_later(err);
+    } else {
+        s_mgr.state = SYS_MQTT_LINK_STATE_CONNECTING;
+    }
+}
+
+/* A missing CONNACK ends in the client's keepalive timeout. */
+static void step_connecting(void)
+{
+    err_h err = sys_mqtt_client_yield(&s_mgr.mqtt);
+    if (err == NULL && sys_mqtt_client_is_connected(&s_mgr.mqtt)) {
+        err = make_queues();
+        if (err == NULL) {
+            err = subscribe_all_active();
+        }
+        if (err == NULL) {
+            s_mgr.state = SYS_MQTT_LINK_STATE_ONLINE;
+            set_connection_state(true);
+        }
+    }
+    if (err != NULL) {
+        retry_later(err);
+    }
+}
+
+static void step_online(void)
+{
+    if (!sys_wifi_is_connected()) {
+        retry_later(NULL);
+        return;
+    }
+
+    err_h err = drain_ringbuf(s_mgr.urgent_rb);
+    if (err == NULL) {
+        err = drain_ringbuf(s_mgr.tx_rb);
+    }
+    if (err == NULL) {
+        err = sys_mqtt_client_yield(&s_mgr.mqtt);
+    }
+    if (err != NULL) {
+        retry_later(err);
+    }
+}
+
+/* One turn of the connection's state machine and of the queues' draining, on the worker. disconnect() is obeyed here,
+ * in any state: a link connecting stops at once, never reaching ONLINE first. */
+static void step(void)
+{
+    if (!s_mgr.connect_enabled) {
+        if (s_mgr.state == SYS_MQTT_LINK_STATE_ONLINE) {
+            err_free(sys_mqtt_client_disconnect(&s_mgr.mqtt));
+        }
+        if (s_mgr.state != SYS_MQTT_LINK_STATE_OFFLINE) {
+            close_session();
+            s_mgr.state = SYS_MQTT_LINK_STATE_OFFLINE;
+        }
+        return;
+    }
+
+    switch (s_mgr.state) {
+    case SYS_MQTT_LINK_STATE_OFFLINE:
+        step_offline();
+        break;
+    case SYS_MQTT_LINK_STATE_CONNECTING:
+        step_connecting();
+        break;
+    case SYS_MQTT_LINK_STATE_ONLINE:
+        step_online();
+        break;
+    }
+}
+
+/* A PUBLISH in, on the worker: to the reader of every channel whose subscribe filter it matches; none, dropped. */
+static void on_message(void *ctx, const char *topic, size_t topic_len, const uint8_t *payload, size_t payload_len)
+{
+    (void)ctx;
+    if (payload_len == 0u) {
+        return;
+    }
+
+    sys_mqtt_link_rx_t rx[CONFIG_SYS_MQTT_PROVIDERS_MAX];
+    void *rx_ctx[CONFIG_SYS_MQTT_PROVIDERS_MAX];
+    size_t count = find_readers(topic, topic_len, rx, rx_ctx);
+    for (size_t i = 0u; i < count; i++) {
+        rx[i](rx_ctx[i], payload, (uint32_t)payload_len);
+    }
+}
+
+err_h sys_mqtt_link_init(const char *broker_host, uint16_t broker_port)
+{
+    if (!broker_ok(broker_host, broker_port) || s_mgr.initialized) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    char name[BOARD_NAME_SIZE];
+    board_name(name); /* the client's id; taken again at each connect */
+    ERR_TRY(sys_mqtt_client_init(&s_mgr.mqtt, &s_tcp_ops, &s_sock, name));
+    strcpy(s_mgr.broker_host, broker_host);
+    s_mgr.broker_port = broker_port;
+    s_mgr.connect_enabled = false; /* until sys_mqtt_link_connect, which makes the worker */
+    s_mgr.initialized = true;
+    return NULL;
+}
+
+/* The worker, made by the first connect and kept; logs what its stack took of the internal heap. */
+static err_h ensure_worker(void)
+{
+    if (s_mgr.worker_task != NULL) {
+        return NULL;
+    }
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    if (xTaskCreate(mqtt_worker_task, "mqtt_worker", CONFIG_SYS_MQTT_WORKER_STACK_SIZE, NULL,
+                    CONFIG_SYS_MQTT_WORKER_TASK_PRIO, &s_mgr.worker_task) != pdPASS) {
+        s_mgr.worker_task = NULL;
+        return ERR_NEW(ERR_MQTT_NO_MEM);
+    }
+    ESP_LOGI(TAG, "worker started: internal heap %u -> %u B free", (unsigned)before,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    return NULL;
+}
+
+err_h sys_mqtt_link_set_broker(const char *broker_host, uint16_t broker_port)
+{
+    if (!s_mgr.initialized || !broker_ok(broker_host, broker_port)) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    U_MUTEX_GUARD(g_mqtt_link_lock);
+    strcpy(s_mgr.broker_host, broker_host);
+    s_mgr.broker_port = broker_port;
+    return NULL;
+}
+
+err_h sys_mqtt_link_get_broker(char *host_buf, size_t max_len, uint16_t *out_port)
+{
+    U_MUTEX_GUARD(g_mqtt_link_lock);
+    ERR_TRY(copy_out(s_mgr.broker_host, host_buf, max_len));
+    *out_port = s_mgr.broker_port;
+    return NULL;
+}
+
+err_h sys_mqtt_link_connect(void)
+{
+    if (!s_mgr.initialized) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    ERR_TRY(ensure_worker());
+    s_mgr.connect_enabled = true;
+    s_mgr.retry_at_ms = 0u;
+    xTaskNotifyGive(s_mgr.worker_task);
+    return NULL;
+}
+
+err_h sys_mqtt_link_disconnect(void)
+{
+    if (!s_mgr.initialized) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    s_mgr.connect_enabled = false;
+    if (s_mgr.worker_task != NULL) {
+        xTaskNotifyGive(s_mgr.worker_task);
+    }
+    return NULL;
+}
+
+err_h sys_mqtt_link_set_login(const char *username, const char *password, uint16_t keepalive_sec)
+{
+    if (!s_mgr.initialized) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+    ERR_TRY(sys_mqtt_client_set_keepalive(&s_mgr.mqtt, keepalive_sec));
+    return sys_mqtt_client_set_credentials(&s_mgr.mqtt, username, password);
+}
+
+err_h sys_mqtt_link_get_login(char *user_buf, size_t max_len, uint16_t *out_keepalive_sec)
+{
+    ERR_TRY(copy_out(sys_mqtt_client_get_username(&s_mgr.mqtt), user_buf, max_len));
+    *out_keepalive_sec = sys_mqtt_client_get_keepalive(&s_mgr.mqtt);
+    return NULL;
+}
+
+err_h sys_mqtt_link_get_session(sys_mqtt_client_state_t *out_state, char *id_buf, size_t max_len)
+{
+    *out_state = sys_mqtt_client_get_state(&s_mgr.mqtt);
+    return copy_out(sys_mqtt_client_get_client_id(&s_mgr.mqtt), id_buf, max_len);
+}
+
+bool sys_mqtt_link_is_online(void)
+{
+    return s_mgr.initialized && s_mgr.is_online;
+}
+
+bool sys_mqtt_link_is_enabled(void)
+{
+    return s_mgr.initialized && s_mgr.connect_enabled;
+}
+
+err_h sys_mqtt_link_open(uint8_t id, const char *pub, const char *sub, sys_mqtt_link_rx_t rx, void *ctx)
+{
+    if (!s_mgr.initialized) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    ERR_TRY(check_topic(pub, true));
+    ERR_TRY(check_topic(sub, false));
+    if (pub[0] == '\0' && sub[0] == '\0') {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+
+    sys_mqtt_link_channel_t *ch = NULL;
+    bool should_sub = false;
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        ch = free_channel_locked();
+        ERR_CHECK(ch != NULL, ERR_MQTT_PROVIDER_FULL, .count = (uint8_t)CONFIG_SYS_MQTT_PROVIDERS_MAX);
+        memset(ch, 0, sizeof(*ch));
+        strcpy(ch->pub_topic, pub);
+        strcpy(ch->sub_topic, sub);
+        ch->rx = rx;
+        ch->ctx = ctx;
+        ch->id = id;
+        ch->in_use = true;
+        should_sub = sub[0] != '\0' && s_mgr.is_online && !sub_shared_locked(sub, ch);
+    }
+
+    if (should_sub) {
+        err_h err = sys_mqtt_client_subscribe(&s_mgr.mqtt, sub, on_message, &s_mgr, NULL);
+        if (err != NULL) {
+            U_MUTEX_GUARD(g_mqtt_link_lock);
+            memset(ch, 0, sizeof(*ch));
+            return err;
+        }
+    }
+
+    return NULL;
+}
+
+void sys_mqtt_link_close(uint8_t id)
+{
+    char sub_topic_copy[SYS_MQTT_LINK_TOPIC_MAX];
+    bool should_unsub = false;
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        sys_mqtt_link_channel_t *ch = find_channel_locked(id);
+        should_unsub = ch->sub_topic[0] != '\0' && s_mgr.is_online && !sub_shared_locked(ch->sub_topic, ch);
+        memcpy(sub_topic_copy, ch->sub_topic, sizeof(sub_topic_copy));
+        memset(ch, 0, sizeof(*ch));
+    }
+
+    if (should_unsub) {
+        err_free(sys_mqtt_client_unsubscribe(&s_mgr.mqtt, sub_topic_copy, NULL));
+    }
+}
+
+/* One item on a send queue: `topic`, its NUL, then `data`; the worker publishes it (drain_ringbuf). */
+static err_h enqueue(const char *topic, const uint8_t *data, uint32_t len, uint8_t flags, uint32_t wait_ms)
+{
+    if (len == 0u) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+    if (len > SYS_MQTT_MAX_MSG_SIZE) {
+        return ERR_NEW(ERR_MQTT_BUFFER_FULL, .needed_len = len, .buffer_len = SYS_MQTT_MAX_MSG_SIZE);
+    }
+    /* Before the link is first online there is no queue: nothing is kept for later. */
+    RingbufHandle_t tx_rb = __atomic_load_n(&s_mgr.tx_rb, __ATOMIC_ACQUIRE);
+    if (tx_rb == NULL) {
+        return ERR_NEW(ERR_MQTT_NOT_CONNECTED);
+    }
+
+    RingbufHandle_t rb = ((flags & CMD_SEND_URGENT) != 0u) ? s_mgr.urgent_rb : tx_rb;
+    TickType_t wait = ((flags & CMD_SEND_NOWAIT) != 0u) ? NO_WAIT : MSEC(wait_ms);
+    size_t head = strlen(topic) + 1u;
+
+    void *item = NULL;
+    if (xRingbufferSendAcquire(rb, &item, head + (size_t)len, wait) != pdTRUE) {
+        return ERR_NEW(ERR_BUSY);
+    }
+    memcpy(item, topic, head);
+    memcpy((uint8_t *)item + head, data, (size_t)len);
+    (void)xRingbufferSendComplete(rb, item);
+
+    xTaskNotifyGive(s_mgr.worker_task); /* the queues are made by the worker: it is there */
+    return NULL;
+}
+
+err_h sys_mqtt_link_send(uint8_t id, const uint8_t *data, uint32_t len, uint8_t flags, uint32_t wait_ms)
+{
+    /* The topic as it is when sent: a "/+" reply goes to the peer of the last message in before it. */
+    char topic[SYS_MQTT_LINK_TOPIC_MAX];
+    if (!lookup_pub_topic(id, topic, sizeof(topic))) {
+        return NULL; /* no publish topic, or no peer yet: dropped */
+    }
+    return enqueue(topic, data, len, flags, wait_ms);
+}
+
+err_h sys_mqtt_link_publish(const char *topic, const uint8_t *data, uint32_t len, uint8_t flags, uint32_t wait_ms)
+{
+    ERR_TRY(check_topic(topic, true));
+    if (topic[0] == '\0' || sys_mqtt_topic_is_wild(topic)) {
+        return ERR_NEW(ERR_MQTT_BAD_ARG);
+    }
+    return enqueue(topic, data, len, flags, wait_ms);
+}
+
+err_h sys_mqtt_link_set_topic(uint8_t id, bool pub, const char *topic)
+{
+    ERR_TRY(check_topic(topic, pub));
+
+    char old_sub[SYS_MQTT_LINK_TOPIC_MAX];
+    bool unsub = false;
+    bool sub = false;
+    {
+        U_MUTEX_GUARD(g_mqtt_link_lock);
+        sys_mqtt_link_channel_t *ch = find_channel_locked(id);
+        char *field = pub ? ch->pub_topic : ch->sub_topic;
+        const char *other = pub ? ch->sub_topic : ch->pub_topic;
+        if (topic[0] == '\0' && other[0] == '\0') {
+            return ERR_NEW(ERR_MQTT_BAD_ARG);
+        }
+        if (strcmp(field, topic) == 0) {
+            return NULL;
+        }
+
+        memcpy(old_sub, ch->sub_topic, sizeof(old_sub));
+        if (!pub && s_mgr.is_online) {
+            unsub = old_sub[0] != '\0' && !sub_shared_locked(old_sub, ch);
+            sub = topic[0] != '\0' && !sub_shared_locked(topic, ch);
+        }
+        strcpy(field, topic);
+    }
+
+    return sync_sub_topic_online(old_sub, unsub, topic, sub);
+}
+
+err_h sys_mqtt_link_get_topic(uint8_t id, bool pub, char *buf, size_t max_len)
+{
+    U_MUTEX_GUARD(g_mqtt_link_lock);
+    const sys_mqtt_link_channel_t *ch = find_channel_locked(id);
+    return copy_out(pub ? ch->pub_topic : ch->sub_topic, buf, max_len);
+}

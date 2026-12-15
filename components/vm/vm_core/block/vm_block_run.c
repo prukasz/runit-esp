@@ -1,0 +1,37 @@
+#include "vm_block.h"
+#include "vm_errors.h"
+
+
+/*
+The runtime half of a block, split from vm_block_build.c the same way
+vm_obj_access.c is split from vm_obj_build.c: construction runs once per load
+and may be as careful as it likes, these run once per block per pass.
+
+Everything here is out of line on purpose, and none of it is on the hot path:
+the supervisor calls none of it. These are what a *block body* reaches for --
+claiming a range -- so each one is paid for only by the blocks that use it.
+*/
+
+void vm_block_report_bad_span(vm_block_h b, uint16_t start, uint16_t end) {
+  if (b->cfg.rt & VM_BLK_RT_SPAN_BAD) return;
+  b->cfg.rt |= VM_BLK_RT_SPAN_BAD;
+  err_report(ERR_NEW(ERR_VM_EXEC_BAD_SPAN, .block_idx = b->cfg.block_idx, .start = start, .end = end));
+}
+
+void vm_block_claim_span(vm_block_h b, uint16_t start, uint16_t end) {
+  /* The range is written into the block's own payload rather than handed to
+     the supervisor, so there is exactly one copy of it and the walk reads the
+     same bytes the block does. Nothing outside the block needs to know what
+     those bytes mean. */
+  if (unlikely(b->cfg.custom_len < sizeof(vm_span_t) || end <= start)) {
+    /* A block claiming a range it has no room to store, or one that does not move the walk forward: the walk falls
+       through to the next block either way -- the span degrades to running inline rather than to a hang. */
+    vm_block_report_bad_span(b, start, end);
+    return;
+  }
+
+  vm_span_t* sp = (vm_span_t*)vm_block_get_custom_data(b);
+  sp->start     = start;
+  sp->end       = end;
+  b->cfg.rt |= VM_BLK_RT_SPAN;
+}

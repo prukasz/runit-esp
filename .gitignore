@@ -1,0 +1,9 @@
+build*/
+sdkconfig*.old
+managed_components/
+.cache/
+
+# VS Code: the shared tasks and the recommended extensions are in git, each one's own settings are not.
+.vscode/*
+!.vscode/tasks.json
+!.vscode/extensions.json

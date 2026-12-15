@@ -1,0 +1,52 @@
+#pragma once
+#include "vm_block.h"
+
+/* Shared block plumbing. Helpers never choose ENO. A block's shape (pin counts,
+ * required pins, state size) is checked once at load (vm_block_create), so
+ * bodies don't re-check it. */
+static inline bool vm_block_check(vm_block_h b, err_h e) {
+  if (!e) return true;
+  vm_block_report_error(e, b);
+  return false;
+}
+
+/* Absence is a valid fallback, never an error-producing required-pin lookup. */
+static inline const vm_accessor_t* vm_block_optional_in(vm_block_h b, uint8_t pin) {
+  return pin < b->cfg.in_cnt ? vm_block_get_inputs(b)[pin] : NULL;
+}
+
+/** @brief Optional pin read. Unwired/out-of-range pins store fallback and
+ * return NULL; connected failures preserve output and return err_h.
+ * Call vm_block_check at the execution boundary to report the error. */
+#define VM_BLOCK_GET_PARAM(output, b, pin, fallback)                  \
+  ({                                                                  \
+    const vm_accessor_t* __bp_acc = vm_block_optional_in((b), (pin)); \
+    err_h                __bp_err = NULL;                             \
+    if (__bp_acc)                                                     \
+      __bp_err = VM_OBJ_SCALAR_GET((output), __bp_acc);               \
+    else                                                              \
+      (output) = (fallback);                                          \
+    __bp_err;                                                         \
+  })
+
+// Output `pin` as a gate for the blocks below (IF, SWITCH): 1 open, 0 closed.
+static inline void vm_block_drive_gate(vm_block_h b, uint8_t pin, bool state) {
+  if (pin >= b->cfg.q_cnt) return;
+  BLOCK_CALL(VM_OBJ_SET_SCALAR(state, vm_block_get_outputs(b)[pin]), b);
+}
+
+
+// User Mutation Boundary (vm_block_obj_*)
+/* User mutation boundary. Protected objects remain readable; internal producer
+   APIs above still honor mutable. A protection check applies to each object
+   actually written, not to containers merely traversed by an accessor. */
+MUST_USE err_h vm_block_obj_copy_content(const vm_accessor_t* source, const vm_accessor_t* target);
+MUST_USE err_h vm_block_obj_copy_direct(vm_obj_h src, vm_obj_h dst);
+
+#define VM_BLOCK_OBJ_COPY_CONTENT(source, target) \
+  _Generic((source),                               \
+      vm_obj_h: vm_block_obj_copy_direct,         \
+      default:  vm_block_obj_copy_content)((source), (target))
+
+MUST_USE err_h vm_block_obj_clone_into(const vm_accessor_t* source, const vm_accessor_t* target);
+MUST_USE err_h vm_block_obj_link(const vm_accessor_t* child, const vm_accessor_t* target);

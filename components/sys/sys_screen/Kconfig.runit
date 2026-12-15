@@ -1,0 +1,22 @@
+menu "sys_screen"
+
+    #@limit @alias Screen objects
+    config SYS_SCREEN_OBJECTS_MAX
+        int "Objects (screens and widgets)"
+        default 64
+        range 1 255
+        help
+          The size of the static table of objects: an object's ID is 1 up to
+          this, on every screen together. The objects themselves live in the
+          render adapter's pool.
+
+    #@limit @alias Text length @unit B
+    config SYS_SCREEN_TEXT_MAX
+        int "Longest text (bytes)"
+        default 64
+        range 1 505
+        help
+          The most bytes of a label's text, UTF-8 without its NUL. The engine
+          copies a text into its pool; at most a command's data less its head.
+
+endmenu

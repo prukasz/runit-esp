@@ -1,0 +1,19 @@
+menu "provider_ble"
+
+    config PROVIDER_BLE_SEND_WAIT_MS
+        int "Send wait (ms)"
+        default 100
+        range 1 5000
+        help
+          How long a packet without CMD_SEND_NOWAIT waits for room in its characteristic's TX buffer; then, or at
+          once with NOWAIT, it is lost (ERR_BLE_TX_FULL).
+
+    config PROVIDER_BLE_TX_ITEMS
+        int "TX buffer (frames)"
+        default 4
+        range 1 16
+        help
+          How many frames of CMD_FRAME_MAX the TX buffer of a characteristic the provider makes holds
+          (SYS_BLE_TX_BYTES).
+
+endmenu

@@ -1,0 +1,48 @@
+menu "vm_screen_adapter"
+
+    #@limit @alias Screen bindings
+    config VM_SCREEN_BINDS_MAX
+        int "Bindings (a VM value set as a widget's property)"
+        default 32
+        range 1 255
+        help
+          The size of the static table of bindings: each ties one value of
+          the program (an object, an element of an array) to one property
+          of a widget, its value, position, size, colour, text, ...
+
+    config VM_SCREEN_CALLS_MAX
+        int "SETs on their way at once"
+        default 4
+        range 1 16
+        help
+          The SETs of every binding sent and not answered yet: commands of
+          this board's router and calls to another board's screen, both of
+          which take room the other commands share. A binding whose value
+          finds them all taken stays changed: a later pass sends its newest
+          value.
+
+    #@limit @alias Screen text templates
+    config VM_SCREEN_TEMPLATES_MAX
+        int "Text templates (formatted labels)"
+        default 8
+        range 1 255
+        help
+          Maximum number of template bindings stored at once.
+
+    #@limit @alias Template slots
+    config VM_SCREEN_TEMPLATE_SLOTS_MAX
+        int "Slots per text template"
+        default 4
+        range 1 16
+        help
+          Maximum number of VM value slots (0xFF markers) inside one text template.
+
+    #@limit @alias Template format length @unit B
+    config VM_SCREEN_TEMPLATE_TEXT_MAX
+        int "Template format length (bytes)"
+        default 64
+        range 1 255
+        help
+          Maximum byte length of a text template format string (literal UTF-8 bytes plus 0xFF slot markers).
+
+endmenu

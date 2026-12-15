@@ -1,0 +1,22 @@
+menu "Wi-Fi (sys_wifi)"
+
+    config SYS_WIFI_DEFAULT_SSID
+        string "Default Wi-Fi SSID at boot (empty = configure at runtime)"
+        default ""
+        help
+            Optional Wi-Fi AP SSID configured at boot. Leave empty to configure via the WIFI router command. When set, the board joins it at boot.
+
+    config SYS_WIFI_DEFAULT_PASSWORD
+        string "Default Wi-Fi password at boot"
+        default ""
+        help
+            Optional Wi-Fi AP password paired with SYS_WIFI_DEFAULT_SSID (empty for open networks).
+
+    config SYS_WIFI_RETRY_MS
+        int "Wi-Fi rejoin period (ms)"
+        default 2000
+        range 500 60000
+        help
+            While the network is wanted (sys_wifi_connect), the wait before joining again after a drop or a failed try.
+
+endmenu

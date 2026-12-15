@@ -1,0 +1,6 @@
+# One line ending on Linux and Windows: text files are LF in the repository and in every checkout.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.bin binary

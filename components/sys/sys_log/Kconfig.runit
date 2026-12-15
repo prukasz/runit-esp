@@ -1,0 +1,11 @@
+menu "sys_log"
+
+    config SYS_LOG_ERRORS_KEPT
+        int "Error history capacity"
+        default 16
+        range 1 64
+        help
+          How many recent error records (up to ERR_RECORD_MAX bytes each)
+          are kept in memory for LOG_OP_ERRORS; older ones are overwritten.
+
+endmenu

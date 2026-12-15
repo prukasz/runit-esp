@@ -1,0 +1,210 @@
+{
+  // The firmware's tasks run idf.ps1 on Windows and idf.sh on Linux and macOS: both find ESP-IDF v6.1 on the machine,
+  // nothing here names a path of one machine. powershell.exe with -ExecutionPolicy Bypass runs idf.ps1 on any Windows.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "runIT: build flash monitor ESP32-S3",
+      "detail": "Build the firmware for the ESP32-S3 (build/), flash it and open the monitor (exit: Ctrl+])",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/tools/idf.sh",
+        "-t",
+        "esp32s3",
+        "-p",
+        "${input:port}",
+        "build",
+        "flash",
+        "monitor"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/tools/idf.ps1",
+          "-Target",
+          "esp32s3",
+          "-Port",
+          "${input:port}",
+          "build",
+          "flash",
+          "monitor"
+        ]
+      },
+      "options": {
+        "statusbar": {
+          "hide": false,
+          "label": "$(zap) S3",
+          "detail": "Build, flash and monitor the ESP32-S3"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      }
+    },
+    {
+      "label": "runIT: build flash monitor ESP32 (WROVER)",
+      "detail": "Build the firmware for the classic ESP32 (build_esp32/), flash it and open the monitor (exit: Ctrl+])",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/tools/idf.sh",
+        "-t",
+        "esp32",
+        "-p",
+        "${input:port}",
+        "build",
+        "flash",
+        "monitor"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/tools/idf.ps1",
+          "-Target",
+          "esp32",
+          "-Port",
+          "${input:port}",
+          "build",
+          "flash",
+          "monitor"
+        ]
+      },
+      "options": {
+        "statusbar": {
+          "hide": false,
+          "label": "$(zap) ESP32",
+          "detail": "Build, flash and monitor the ESP32 (WROVER)"
+        }
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true,
+        "focus": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      }
+    },
+    {
+      "label": "runIT: build ESP32-S3",
+      "detail": "Build the firmware for the ESP32-S3 (build/)",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/tools/idf.sh",
+        "-t",
+        "esp32s3",
+        "build"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/tools/idf.ps1",
+          "-Target",
+          "esp32s3",
+          "build"
+        ]
+      },
+      "options": {
+        "statusbar": {
+          "hide": false,
+          "label": "$(tools) build S3",
+          "detail": "Build the firmware for the ESP32-S3"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      }
+    },
+    {
+      "label": "runIT: build ESP32 (WROVER)",
+      "detail": "Build the firmware for the classic ESP32 (build_esp32/)",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/tools/idf.sh",
+        "-t",
+        "esp32",
+        "build"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/tools/idf.ps1",
+          "-Target",
+          "esp32",
+          "build"
+        ]
+      },
+      "options": {
+        "statusbar": {
+          "hide": false,
+          "label": "$(tools) build ESP32",
+          "detail": "Build the firmware for the ESP32 (WROVER)"
+        }
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "instanceLimit": 1
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "port",
+      "type": "promptString",
+      "description": "The board's serial port (COM5 on Windows, /dev/ttyUSB0 or /dev/ttyACM0 on Linux), or auto: idf.py finds it",
+      "default": "auto"
+    }
+  ]
+}
