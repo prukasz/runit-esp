@@ -24,3 +24,7 @@ Binds program values to screen widget properties, on this board or on another bo
 
 - The total number of SETs in flight is capped, because they share the router's queue and call slots. A binding that cannot be sent stays dirty, so the pace follows the answers, never the passes.
 - A stopped VM runs no passes, so its values reach the screen only after it starts again.
+- This is the only module that knows both the VM and the screen. Neither of them knows the other.
+- A value goes as the screen's SET command through the router: one path for this board's screen and another board's.
+- A refused or lost SET leaves its binding dirty and is sent again at the next pass, because another board's widgets may not exist yet. A board reached again marks its bindings dirty, because a restarted board has lost its widgets' values.
+- Formatted text is built on the board from a template, so the board needs no parser for format strings.

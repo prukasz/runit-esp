@@ -25,3 +25,6 @@ LVGL screens and widgets created at run time on the render adapter. Each object 
 
 - Every call takes the render lock and calls the engine only while holding it.
 - The table of types and properties is a separate unit. Other modules see it only through the "property size" query.
+- Position and size are four separate values, so one can change while the others stay as created.
+- A screen is an object like any other, made without a parent: there is one path to create objects.
+- A shape is a container with a radius and a border, not a type of its own.

@@ -15,3 +15,6 @@ The board's identity: its id in the project, its name, a boot id and a build id.
 
 ## Constraints
 - The board does not check that names are unique in a project: the app does.
+- The id and the name are one stored value, saved together, so a cut-off save never leaves them apart.
+- Bluetooth and MQTT take the name from here and keep none of their own.
+- A saved id and name take effect a tick after the answer, so the answer still leaves under the old id.

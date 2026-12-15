@@ -8,6 +8,11 @@
 
 ESP-IDF v6.1 is required. Configuration is in `config/`.
 
+- The runIT components have their own options tree (`Kconfig.runit`, values in `config/runit.config`), separate from ESP-IDF's sdkconfig. Each component gets its own header, so a change rebuilds only the code that uses that component.
+- Each target has its own build folder and its own sdkconfig. Both sdkconfigs and `runit.config` are in git, so everyone builds the same configuration, and switching targets rebuilds nothing.
+- When a Kconfig default changes, the build picks up the new value at once. A value that someone set by hand stays.
+- Project records and the board's JSON have a flash partition of their own, so they do not wear out the small NVS records.
+
 ## Module docs
 
 Every module has a `<module>.md` next to its code, for example `components/sys/sys_wifi/sys_wifi.md`. It describes the module's logic, flow and constraints: concepts only. It contains no API, no constants and no error codes.

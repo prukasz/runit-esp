@@ -45,3 +45,7 @@ The program runtime. It runs a program that the app compiles off the device and 
 - The supervisor waits on a notification, so pause, step and load take effect at once.
 - The VM sits above `sys_actions` and the device layer. Nothing below it knows the VM.
 - There is no limit on the duration of a whole pass. Only individual blocks are watched.
+- A change is the sample window in which an object was last written, not a hash of its value. Readers of any pace share one mark, and windows are wide enough not to wrap.
+- Blocks never read the change mark: a value is a level, with no hidden "new data" state.
+- Passes run at a fixed rate, like a PLC scan. An overrun starts the period afresh instead of catching up in a burst.
+- Other modules follow the program through hooks, so none of them knows another.

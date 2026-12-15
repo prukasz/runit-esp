@@ -13,3 +13,7 @@ TCP client sockets over lwIP, on the network the board has joined. A socket is h
 - Wi-Fi state is not checked here. A socket whose network is gone simply fails.
 - There is no table and no limit. Each user holds as many sockets as it needs.
 - There is no router, because nothing of this module is on the wire.
+- Sockets are a module of their own beside Wi-Fi, so every user of TCP shares one socket code.
+- The connect timeout is the caller's, because each user knows how long it may wait.
+- Receive never waits: its user polls in its own loop and must keep sending meanwhile.
+- IPv4 only.

@@ -27,3 +27,4 @@ The store of everything the board keeps as commands. A record is a list of route
 - All classes share one size limit.
 - REMOVE_ALL also drops an open draft.
 - A project's consistency comes from the order in which the app writes, not from a transaction here.
+- Every record is stored with the firmware version. A record from another firmware is not run, so old commands are never replayed with new meanings, but it can still be read.

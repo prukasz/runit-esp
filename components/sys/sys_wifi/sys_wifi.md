@@ -16,3 +16,7 @@ The board's Wi-Fi station: one per board, with no handle. It holds the network t
 
 - Driver calls are serialized by a control lock. The state lock is never held across a driver call, so the event handler never stalls.
 - Station only, IPv4, no Wi-Fi NVS. WPA2 and WPA3 networks are supported.
+- Connect returns at once and the module rejoins by itself while wanted, so the router's task is never held waiting for an address.
+- Only the app, the boot record and the built-in network want Wi-Fi. Other users wait for it.
+- The driver is made at first use and kept until restart, so the heap does not churn on every toggle.
+- A scan returns at once. A join in progress waits for the scan to end, so the networks can be seen exactly when the one set is not found.

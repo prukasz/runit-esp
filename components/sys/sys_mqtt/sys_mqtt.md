@@ -29,3 +29,7 @@ The board's MQTT link: one TCP socket and MQTT session to a broker, kept up by a
 - The worker's stack and the queues are created on first use and then kept. A board that never uses MQTT spends no RAM on them.
 - A packet that is longer than the RX buffer is reported and skipped. The session stays up.
 - Channel state lives in the link, so the provider slots stay small.
+- The link never asks for Wi-Fi, it waits for it. Wi-Fi is wanted by the app or the boot, and two owners would race.
+- The link is off at boot and wanted only from a connect to a disconnect, so a board that wants Wi-Fi alone does not keep trying a broker.
+- A filter heard by several channels is subscribed once and unsubscribed with its last channel.
+- A publish topic has no wildcard, because publishing one makes the broker close the board's session.

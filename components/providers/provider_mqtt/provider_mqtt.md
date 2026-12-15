@@ -16,3 +16,8 @@ One MQTT channel (a publish topic and a subscribe filter) as a provider. The con
 2. An incoming message goes out of the provider's port.
 3. Port input is sent through the link (urgent first), waiting a bounded time unless no-wait. Anything not taken is lost.
 4. Remove closes the channel.
+
+## Constraints
+
+- The driver is a channel over the MQTT link of the sys layer. The connection and the queues stay in the link.
+- The echo filter is the provider's, because only the provider reads the session header.

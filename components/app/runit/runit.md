@@ -27,3 +27,8 @@ The composition: the last layer. It knows every module and starts them in order.
 - Bridge: a BLE characteristic with no session that the board links to nothing. The app links it to another board's way (a tunnel) and opens its own session through it. This board reads none of those frames.
 - App BLE link: a PC keeps a BLE link up long after the app is gone, which stops the board advertising. The board therefore disconnects as soon as the app says goodbye or goes silent. A dead-man on the BLE session, without the safety flag, detects the silence.
 - Error sink: every reported chain goes to the device policy, to the log (history and errors port) and to the remote subscribers of the device it names.
+
+## Constraints
+
+- A module with no boot logic of its own (its task, port, subscriptions, timer) starts itself before the app runs. The start sequence keeps only what reads stored data and the wiring between modules.
+- Logging is set up in the start sequence, not earlier, because ESP-IDF's log must not be taken over before the scheduler runs.
