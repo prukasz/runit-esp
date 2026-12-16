@@ -207,9 +207,27 @@
           ]
         },
         "returns": {
-          "type": "bytes",
-          "label": "Total count and error record",
-          "description": "u8 total kept count followed by the packed error record (up to ERR_RECORD_MAX bytes), or just u8 total if index is past the end."
+          "description": "u8 total kept count followed by the packed error record (up to ERR_RECORD_MAX bytes), or just u8 total if index is past the end.",
+          "fields": [
+            {
+              "id": "total",
+              "label": "Total kept",
+              "type": "integer",
+              "raw_type": "u8",
+              "size": 1,
+              "offset": 0,
+              "description": "Number of kept error records in the ring buffer"
+            },
+            {
+              "id": "record",
+              "label": "Error record",
+              "type": "string",
+              "raw_type": "bytes",
+              "offset": 1,
+              "optional": true,
+              "description": "Packed error record bytes (empty when index >= total)"
+            }
+          ]
         }
       }
     }
