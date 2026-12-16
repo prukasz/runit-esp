@@ -29,6 +29,7 @@ except ImportError:
 
 ENUMS = BUNDLE / "common" / "enums.json"
 LIMITS = BUNDLE / "common" / "limits.json"
+FIRMWARE = BUNDLE / "common" / "firmware.json"
 
 
 def descriptors(prefix):
@@ -49,7 +50,7 @@ def checks():
         if not BOARDS_DIR.is_dir():
             fail(f"--boards {BOARDS_DIR}: not a folder")
         found.append(("board.schema.json", sorted(BOARDS_DIR.glob("board*.json"))))
-    for path in (ENUMS, LIMITS):
+    for path in (ENUMS, LIMITS, FIRMWARE):
         if path.exists():
             found.append((path.stem + ".schema.json", [path]))
     return found

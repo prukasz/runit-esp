@@ -24,7 +24,7 @@ from _common import (BOARDS_DIR, BUNDLE, COMPONENTS_DIR, ROOT, SCHEMAS_DIR, fail
 
 BUNDLE_FORMAT = 1
 ERRORS = COMPONENTS_DIR / "core" / "errors" / "errors.json"
-GENERATED_ELSEWHERE = {"common/enums.json", "common/limits.json"}  # written by generate_enums.py / generate_limits.py
+GENERATED_ELSEWHERE = {"common/enums.json", "common/limits.json", "common/firmware.json"}  # written by generate_enums.py / generate_limits.py / generate_firmware.py
 MANIFEST = "bundle.json"
 
 

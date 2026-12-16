@@ -82,9 +82,32 @@
       "description": "Every connection, port by port.",
       "read": {
         "returns": {
-          "type": "u8",
-          "label": "Number of connections",
-          "description": "Then that many connections (from u16, to u16)."
+          "struct": "data_matrix_link_t",
+          "array": true,
+          "lead": {
+            "id": "count",
+            "raw_type": "u8",
+            "label": "Number of connections"
+          },
+          "description": "One link per connection (from u16, to u16).",
+          "fields": [
+            {
+              "id": "from",
+              "label": "From",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 0
+            },
+            {
+              "id": "to",
+              "label": "To",
+              "type": "integer",
+              "raw_type": "u16",
+              "size": 2,
+              "offset": 2
+            }
+          ]
         }
       }
     }

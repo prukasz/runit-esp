@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STEPS = ("generate_enums.py", "generate_limits.py", "generate_errors.py", "generate_bundle.py",
+STEPS = ("generate_enums.py", "generate_limits.py", "generate_firmware.py", "generate_errors.py", "generate_bundle.py",
          "validate_schemas.py", "crosscheck.py")
 
 if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
