@@ -8,6 +8,7 @@
   "alias": "Sessions",
   "description": "This board's id and its sessions: the providers attached to a peer, each a port of the data matrix with a sub-port per module it shows.",
   "category": "system",
+  "ui": { "hidden": true },
   "commands": [
     {
       "id": "ID",

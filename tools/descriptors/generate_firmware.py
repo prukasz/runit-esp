@@ -82,7 +82,7 @@ def extract_enum_value(path_str: str, name: str, env: dict[str, int] | None = No
 
 def extract_static_assert_size(path_str: str, type_name: str, env: dict[str, int] | None = None) -> int | None:
     _, text = read_rel(path_str)
-    m = re.search(rf"_Static_assert\s*\(\s*sizeof\s*\(\s*(?:struct\s+)?{re.escape(type_name)}\s*\)\s*==\s*([^,]+),", text)
+    m = re.search(rf"_Static_assert\s*\(\s*sizeof\s*\(\s*(?:struct\s+)?{re.escape(type_name)}\s*\)\s*==\s*([^,&]+)", text)
     if not m:
         return None
     return evaluate(m.group(1).strip(), env or {}, f"{path_str}: sizeof({type_name})")
@@ -109,6 +109,9 @@ def parse_struct(path_str: str, struct_name: str, env: dict[str, int] | None = N
     for stmt in body.split(";"):
         stmt = stmt.strip()
         if not stmt:
+            continue
+        # Flexible array member (e.g. `vm_expr_k_t consts[]`): zero-size trailing marker in sizeof().
+        if re.fullmatch(r"[A-Za-z_]\w*\s+[A-Za-z_]\w*\[\s*\]", stmt):
             continue
         fm = re.fullmatch(r"(?P<ctype>[A-Za-z_]\w*)\s+(?P<name>[A-Za-z_]\w*)(?:\[(?P<count>[^\]]+)\])?", stmt)
         if not fm:
@@ -303,8 +306,10 @@ def build_firmware() -> dict:
         "RUNIT_PROVIDER_MQTT_TELEMETRY": extract_int_define("components/app/runit/runit_ids.h", "RUNIT_PROVIDER_MQTT_TELEMETRY"),
         "SYS_DEVICE_COUNT": extract_int_define("components/sys/sys_device/sys_device.h", "SYS_DEVICE_COUNT"),
         "SYS_SCREEN_RADIUS_ROUND": extract_int_define("components/sys/sys_screen/sys_screen.h", "SYS_SCREEN_RADIUS_ROUND"),
+        "SYS_WATCH_ENTRY_HEAD": extract_int_define("components/sys/sys_watch/internal/sys_watch_internal.h", "SYS_WATCH_ENTRY_HEAD"),
         "UART_PROVIDER_BASE": extract_int_define("components/providers/provider_uart/provider_uart.c", "AUTO_BASE"),
         "VM_DEV_FIELDS_MAX": vm_dev_fields_max,
+        "VM_EXPR_CONST_SIZE": extract_static_assert_size("components/vm/vm_blocks/core/expr_core/vm_expr_core.h", "vm_expr_k_t") or 4,
         "VM_EXPR_STACK_MAX": extract_int_define("components/vm/vm_blocks/core/expr_core/vm_expr_core.h", "VM_EXPR_STACK_MAX"),
         "VM_ID_NONE": extract_int_define("components/vm/vm_core/obj/vm_obj.h", "VM_ID_NONE"),
         "VM_OBJ_HEAD_WIRE_SIZE": extract_int_define("components/vm/vm_core/obj/vm_obj.h", "VM_OBJ_HEAD_WIRE_SIZE"),
@@ -315,6 +320,9 @@ def build_firmware() -> dict:
         "VM_RETAIN_REC_FIXED": extract_int_define("components/vm/vm_core/retain/vm_retain.c", "RETAIN_REC_FIXED"),
         "VM_SCREEN_TEMPLATE_DECIMALS_MAX": extract_enum_value("components/vm/vm_screen_adapter/vm_screen_template.h", "VM_SCREEN_TEMPLATE_DECIMALS_MAX"),
         "VM_SCREEN_TEMPLATE_SLOT_MARK": extract_enum_value("components/vm/vm_screen_adapter/vm_screen_template.h", "VM_SCREEN_TEMPLATE_SLOT_MARK"),
+        "VM_SUB_MAX_DEPTH": extract_int_define("components/vm/vm_core/sub/vm_sub.c", "SUB_MAX_DEPTH"),
+        "VM_WIRE_HEAD_NAME_SHIFT": extract_int_define("components/vm/vm_core/loader/vm_wire.h", "VM_WIRE_HEAD_NAME_SHIFT"),
+        "VM_WIRE_HEAD_TYPE_MASK": extract_int_define("components/vm/vm_core/loader/vm_wire.h", "VM_WIRE_HEAD_TYPE_MASK"),
     }
 
     vm_wire_head = parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_head_t")
@@ -325,6 +333,27 @@ def build_firmware() -> dict:
     )
 
     structs = {
+        "cmd_addressed_body_hdr": {
+            "size": 4,
+            "packed": True,
+            "source_file": "components/core/cmd/cmd.h",
+            "fields": [
+                {"name": "dir", "type": "u8", "offset": 0, "size": 1},
+                {"name": "target", "type": "u8", "offset": 1, "size": 1},
+                {"name": "op", "type": "u16", "offset": 2, "size": 2},
+            ],
+        },
+        "cmd_addressed_frame_hdr": {
+            "size": 5,
+            "packed": True,
+            "source_file": "components/core/cmd/cmd.h",
+            "fields": [
+                {"name": "key", "type": "u8", "offset": 0, "size": 1},
+                {"name": "dir", "type": "u8", "offset": 1, "size": 1},
+                {"name": "target", "type": "u8", "offset": 2, "size": 1},
+                {"name": "op", "type": "u16", "offset": 3, "size": 2},
+            ],
+        },
         "cmd_hdr_t": parse_struct("components/core/cmd/cmd.h", "cmd_hdr_t"),
         "err_record_cmd_t": parse_struct("components/core/errors/err_record.h", "err_record_cmd_t"),
         "err_record_node_hdr": {
@@ -336,9 +365,39 @@ def build_firmware() -> dict:
                 {"name": "len", "type": "u8", "offset": 4, "size": 1},
             ],
         },
+        "sys_ble_list_chr_hdr": {
+            "size": 5,
+            "packed": True,
+            "source_file": "components/sys/wireless/sys_ble/sys_ble.c",
+            "fields": [
+                {"name": "uuid", "type": "u16", "offset": 0, "size": 2},
+                {"name": "flags", "type": "u8", "offset": 2, "size": 1},
+                {"name": "tx_size", "type": "u16", "offset": 3, "size": 2},
+            ],
+        },
+        "sys_ble_list_svc_hdr": {
+            "size": 4,
+            "packed": True,
+            "source_file": "components/sys/wireless/sys_ble/sys_ble.c",
+            "fields": [
+                {"name": "uuid", "type": "u16", "offset": 0, "size": 2},
+                {"name": "flags", "type": "u8", "offset": 2, "size": 1},
+                {"name": "count", "type": "u8", "offset": 3, "size": 1},
+            ],
+        },
         "sys_ble_scan_row_t": extract_ble_scan_row(),
         "sys_io_pin_t": parse_struct("components/sys/sys_io_contract/sys_io_contract.h", "sys_io_pin_t"),
         "sys_session_hello_t": parse_struct("components/sys/sys_session/sys_session.h", "sys_session_hello_t"),
+        "sys_watch_entry_hdr": {
+            "size": 3,
+            "packed": True,
+            "source_file": "components/sys/sys_watch/sys_watch.c",
+            "fields": [
+                {"name": "owner", "type": "u8", "offset": 0, "size": 1},
+                {"name": "id", "type": "u8", "offset": 1, "size": 1},
+                {"name": "status", "type": "u8", "offset": 2, "size": 1},
+            ],
+        },
         "vm_accessor_t": {
             "size": extract_static_assert_size("components/vm/vm_core/obj/vm_obj_access_core.h", "vm_accessor_t"),
             "packed": False,
@@ -354,13 +413,21 @@ def build_firmware() -> dict:
             "vm_block_device_data_t",
             env={"VM_DEV_FIELDS_MAX": vm_dev_fields_max},
         ),
+        "vm_expr_code_t": parse_struct("components/vm/vm_blocks/core/expr_core/vm_expr_core.h", "vm_expr_code_t"),
         "vm_index_t": {
             "size": extract_static_assert_size("components/vm/vm_core/obj/vm_obj_access_core.h", "vm_index_t"),
             "packed": False,
             "source_file": "components/vm/vm_core/obj/vm_obj_access_core.h",
         },
+        "vm_wire_acc_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_acc_t"),
+        "vm_wire_block_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_block_t"),
         "vm_wire_data_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_data_t"),
+        "vm_wire_idx_literal_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_idx_literal_t"),
+        "vm_wire_idx_name_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_idx_name_t"),
+        "vm_wire_idx_ref_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_idx_ref_t"),
         "vm_wire_obj_t": vm_wire_obj,
+        "vm_wire_open_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_open_t"),
+        "vm_wire_sub_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_sub_t"),
     }
 
     # Cross-check parsed struct sizes against _Static_asserts in the same C file.

@@ -8,6 +8,7 @@
   "alias": "Logs and errors",
   "description": "What ESP_LOG prints, whether also to the console, whether reported error chains are traced, and the board's ring buffer of latest error records.",
   "category": "system",
+  "ui": { "icon": "scroll-text" },
   "record": "SYS_ACTIONS_ID_LOG",
   "commands": [
     {

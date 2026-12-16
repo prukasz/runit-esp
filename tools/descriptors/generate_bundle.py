@@ -16,6 +16,8 @@ dist/descriptors (ignored by git); --out DIR or RUNIT_BUNDLE_OUT puts it elsewhe
 
 Usage: python tools/descriptors/generate_bundle.py [--out DIR] [--boards DIR]
 """
+import gzip
+import json
 import subprocess
 
 from _blocks import block_numbers, state_lengths
@@ -26,6 +28,7 @@ BUNDLE_FORMAT = 1
 ERRORS = COMPONENTS_DIR / "core" / "errors" / "errors.json"
 GENERATED_ELSEWHERE = {"common/enums.json", "common/limits.json", "common/firmware.json"}  # written by generate_enums.py / generate_limits.py / generate_firmware.py
 MANIFEST = "bundle.json"
+COMPACT_PACK = "bundle.pack.json.gz"
 
 
 def guard():
@@ -116,14 +119,37 @@ def main():
     texts.update({f"schemas/{path.name}": read(path) for path in schemas})
     texts[MANIFEST] = render({"kind": "bundle", "format": BUNDLE_FORMAT, "firmware": firmware_version()})
     changed = [target for target, text in texts.items() if write_text(BUNDLE / target, text)]
-    keep = set(texts) | GENERATED_ELSEWHERE
+    # Single compact gzip-9 pack (~100 KB) of all descriptors (excluding schemas/) for board flash storage (<= 1.5-2 MB budget)
+    # so loading one blob from the board reconstructs the entire app UI and protocol.
+    packed_docs = {}
+    for target, text in sorted(texts.items()):
+        if target.startswith("schemas/") or target == MANIFEST:
+            continue
+        doc = json.loads(text)
+        if isinstance(doc, dict):
+            doc.pop("$schema", None)
+        packed_docs[target] = doc
+    for rel_path in sorted(GENERATED_ELSEWHERE):
+        p = BUNDLE / rel_path
+        if p.exists():
+            doc = json.loads(read(p))
+            if isinstance(doc, dict):
+                doc.pop("$schema", None)
+            packed_docs[rel_path] = doc
+    pack_bytes = gzip.compress(json.dumps(packed_docs, separators=(",", ":"), sort_keys=True).encode("utf-8"), compresslevel=9, mtime=0)
+    pack_path = BUNDLE / COMPACT_PACK
+    if not pack_path.exists() or pack_path.read_bytes() != pack_bytes:
+        pack_path.parent.mkdir(parents=True, exist_ok=True)
+        pack_path.write_bytes(pack_bytes)
+        changed.append(COMPACT_PACK)
+    keep = set(texts) | GENERATED_ELSEWHERE | {COMPACT_PACK}
     stale = [p for p in sorted(BUNDLE.rglob("*")) if p.is_file() and p.relative_to(BUNDLE).as_posix() not in keep]
     for path in stale:
         path.unlink()
     for folder in sorted((p for p in BUNDLE.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
         if not any(folder.iterdir()):
             folder.rmdir()
-    print(f"{rel(BUNDLE)}: {len(texts)} files, {len(changed)} changed, {len(stale)} stale removed")
+    print(f"{rel(BUNDLE)}: {len(texts)} files + {COMPACT_PACK} ({len(pack_bytes) / 1024:.1f} KB), {len(changed)} changed, {len(stale)} stale removed")
 
 
 if __name__ == "__main__":

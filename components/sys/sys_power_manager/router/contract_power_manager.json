@@ -8,6 +8,7 @@
   "alias": "Power manager",
   "description": "Manages the power budget, the power sources (USB-PD, bench supply, battery), the response matrix for power faults, and the power events.",
   "category": "power",
+  "ui": { "tab": "power", "icon": "zap" },
   "commands": [
     {
       "id": "CONFIG",

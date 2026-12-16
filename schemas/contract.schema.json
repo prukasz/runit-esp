@@ -62,6 +62,22 @@
       "type": "string",
       "description": "What the contract is for and what it provides."
     },
+    "ui": {
+      "type": "object",
+      "description": "Optional declarative UI placement and layout hints read by runit-app.",
+      "additionalProperties": false,
+      "properties": {
+        "tab": { "type": "string", "minLength": 1, "description": "Existing Project tab id this service merges into (e.g. 'connections', 'power')." },
+        "hidden": { "type": "boolean", "description": "Exclude from generic settings tabs (e.g. rendered by a dedicated screen)." },
+        "icon": { "type": "string", "minLength": 1, "description": "Icon name from the app's IconRegistry (e.g. 'scroll-text', 'zap', 'bluetooth')." },
+        "order": { "type": "integer", "description": "Sort order in navigation lists." },
+        "layout": {
+          "type": "array",
+          "description": "Optional declarative list of UI layout blocks rendered by LayoutRenderer.",
+          "items": { "type": "object" }
+        }
+      }
+    },
     "category": {
       "type": "string",
       "description": "Functional category of the contract (e.g. 'gpio', 'power', 'motor', 'sensors', 'system')."
