@@ -355,6 +355,25 @@ def build_firmware() -> dict:
             ],
         },
         "cmd_hdr_t": parse_struct("components/core/cmd/cmd.h", "cmd_hdr_t"),
+        "cmd_service_body_hdr": {
+            "size": 2,
+            "packed": True,
+            "source_file": "components/core/cmd/cmd.h",
+            "fields": [
+                {"name": "dir", "type": "u8", "offset": 0, "size": 1},
+                {"name": "op", "type": "u8", "offset": 1, "size": 1},
+            ],
+        },
+        "cmd_service_frame_hdr": {
+            "size": 3,
+            "packed": True,
+            "source_file": "components/core/cmd/cmd.h",
+            "fields": [
+                {"name": "key", "type": "u8", "offset": 0, "size": 1},
+                {"name": "dir", "type": "u8", "offset": 1, "size": 1},
+                {"name": "op", "type": "u8", "offset": 2, "size": 1},
+            ],
+        },
         "err_record_cmd_t": parse_struct("components/core/errors/err_record.h", "err_record_cmd_t"),
         "err_record_node_hdr": {
             "size": 5,
@@ -383,6 +402,15 @@ def build_firmware() -> dict:
                 {"name": "uuid", "type": "u16", "offset": 0, "size": 2},
                 {"name": "flags", "type": "u8", "offset": 2, "size": 1},
                 {"name": "count", "type": "u8", "offset": 3, "size": 1},
+            ],
+        },
+        "sys_ble_scan_hdr": {
+            "size": 2,
+            "packed": True,
+            "source_file": "components/sys/wireless/sys_ble/sys_ble_central.c",
+            "fields": [
+                {"name": "scanning", "type": "u8", "offset": 0, "size": 1},
+                {"name": "count", "type": "u8", "offset": 1, "size": 1},
             ],
         },
         "sys_ble_scan_row_t": extract_ble_scan_row(),
@@ -418,6 +446,15 @@ def build_firmware() -> dict:
             "size": extract_static_assert_size("components/vm/vm_core/obj/vm_obj_access_core.h", "vm_index_t"),
             "packed": False,
             "source_file": "components/vm/vm_core/obj/vm_obj_access_core.h",
+        },
+        "vm_sub_frame_hdr": {
+            "size": extract_int_define("components/vm/vm_core/sub/vm_sub.c", "SUB_FRAME_HDR_LEN"),
+            "packed": True,
+            "source_file": "components/vm/vm_core/sub/vm_sub.c",
+            "fields": [
+                {"name": "op", "type": "u8", "offset": 0, "size": 1},
+                {"name": "count", "type": "u8", "offset": 1, "size": 1},
+            ],
         },
         "vm_wire_acc_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_acc_t"),
         "vm_wire_block_t": parse_struct("components/vm/vm_core/loader/vm_wire.h", "vm_wire_block_t"),
