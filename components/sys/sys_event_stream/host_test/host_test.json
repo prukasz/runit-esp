@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_event_stream.c", "router/sys_event_stream_router.c"],
+  "includes": [".", "router", "../sys_session", "../sys_session/errors"],
+  "deps":     ["sys_event", "router_queue"]
+}
