@@ -1,0 +1,6 @@
+{
+  "sources":  ["sys_power_contract.c"],
+  "includes": [".", "contracts", "errors"],
+  "deps":     ["sys_device"],
+  "support":  ["tpd.c"]
+}
