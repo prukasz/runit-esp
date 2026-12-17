@@ -1,0 +1,6 @@
+{
+  "sources": ["sys_i2c_contract.c"],
+  "includes": [".", "errors"],
+  "deps": ["sys_device"],
+  "support": ["ti2c_bus.c"]
+}
