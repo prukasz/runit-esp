@@ -1,0 +1,104 @@
+/**
+ * @file fake_ble_stack.c
+ * @brief Fake NimBLE stack and central-link boundary for sys_ble host tests.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "fake_ble_stack.h"
+#include "host/ble_hs.h"
+#include "sys_ble_internal.h"
+
+fake_ble_t g_fble = {.next_handle = 100};
+
+void fake_ble_reset(void) {
+  const uint16_t next = g_fble.next_handle ? g_fble.next_handle : 100;
+  memset(&g_fble, 0, sizeof g_fble);
+  g_fble.next_handle = next;
+}
+
+err_h sys_ble_stack_init(uint16_t adv_service) {
+  (void)adv_service;
+  g_fble.init_calls++;
+  return NULL;
+}
+
+err_h sys_ble_stack_add_boot(struct ble_gatt_svc_def* svcs) {
+  (void)svcs;
+  g_fble.add_boot_calls++;
+  return NULL;
+}
+
+err_h sys_ble_stack_run(void) {
+  g_fble.run_calls++;
+  return NULL;
+}
+
+err_h sys_ble_compile(struct ble_gatt_svc_def* def, ble_svc_t* s) {
+  def[0].uuid = s->uuid;
+  for (ble_char_t* c = s->chars; c != NULL; c = c->next) {
+    if (!c->removing && c->val_handle == 0) {
+      c->val_handle = g_fble.next_handle++;
+    }
+  }
+  return NULL;
+}
+
+void sys_ble_free_defs(struct ble_gatt_svc_def* svcs) {
+  free(svcs);
+}
+
+err_h sys_ble_stack_add(uint16_t uuid, struct ble_gatt_svc_def* svcs) {
+  (void)uuid, (void)svcs;
+  g_fble.add_calls++;
+  return NULL;
+}
+
+err_h sys_ble_stack_delete(uint16_t uuid) {
+  (void)uuid;
+  g_fble.delete_calls++;
+  return NULL;
+}
+
+int sys_ble_stack_notify(uint16_t conn, uint16_t val_handle, const uint8_t* data, uint32_t len, bool indicate) {
+  (void)conn, (void)val_handle;
+  if (g_fble.notify_nomem_once > 0) {
+    g_fble.notify_nomem_once--;
+    return BLE_HS_ENOMEM;
+  }
+  if (g_fble.notify_calls < 16) {
+    const uint32_t copy = len < sizeof g_fble.notify_pkts[0] ? len : sizeof g_fble.notify_pkts[0];
+    memcpy(g_fble.notify_pkts[g_fble.notify_calls], data, copy);
+    g_fble.notify_lens[g_fble.notify_calls] = len;
+    g_fble.notify_ind[g_fble.notify_calls] = indicate;
+  }
+  g_fble.notify_calls++;
+  return 0;
+}
+
+int sys_ble_stack_terminate(uint16_t conn) {
+  (void)conn;
+  g_fble.terminate_calls++;
+  return 0;
+}
+
+void sys_ble_central_on_sync(uint8_t own_addr_type, uint16_t adv_service) {
+  (void)own_addr_type, (void)adv_service;
+}
+
+TickType_t sys_ble_central_wait(void) {
+  return portMAX_DELAY;
+}
+
+void sys_ble_central_step(void) {}
+
+err_h sys_ble_scan_start(uint16_t duration_ms) {
+  g_fble.scan_start_calls++;
+  g_fble.last_scan_ms = duration_ms;
+  return NULL;
+}
+
+err_h sys_ble_scan_read(cmd_out_t* out) {
+  const uint8_t scanning = 0;
+  return cmd_append(out, &scanning, sizeof scanning);
+}

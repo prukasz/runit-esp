@@ -1,0 +1,6 @@
+{
+  "sources": ["sys_ble.c", "router/sys_ble_router.c"],
+  "includes": [".", "errors", "internal", "router", "host_test"],
+  "deps": ["router"],
+  "support": ["fake_ble_stack.c"]
+}
