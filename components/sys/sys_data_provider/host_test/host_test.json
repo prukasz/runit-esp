@@ -1,0 +1,6 @@
+{
+  "sources":  ["sys_data_provider.c", "router/sys_data_provider_router.c"],
+  "includes": [".", "driver", "errors", "events", "router", "internal"],
+  "deps":     ["sys_event", "data_matrix"],
+  "support":  ["tprov.c"]
+}
