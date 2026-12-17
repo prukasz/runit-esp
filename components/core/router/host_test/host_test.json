@@ -1,0 +1,5 @@
+{
+  "sources": ["router.c"],
+  "includes": [".", "errors"],
+  "deps": ["cmd"]
+}

@@ -13,14 +13,17 @@ gcc with C23 (`-std=gnu23`, gcc 14 or later) and Python 3.9 or later, nothing el
 |---|---|---|
 | Windows | `winget install BrechtSanders.WinLibs.POSIX.UCRT` (MinGW-w64 with posix threads), and Python | every suite, `--coverage` |
 | Linux (Debian, Ubuntu, WSL) | `sudo apt install gcc python3 gcc-multilib` | everything: also `--sanitize` and `--m32` |
-| either, for coverage reports | `pip install gcovr` (or `sudo apt install gcovr`) | `gcovr --root . build_host` after `--coverage` |
+| either, for coverage reports | `pipx install gcovr` (8 or later; or pip in a venv) | `gcovr --root . --merge-mode-functions=separate build_host` after `--coverage` |
 
 - The MinGW build must be the posix-threads one: the scheduler runs each task on a pthread.
 - `gcc-multilib` is only for `--m32`, which builds with 4-byte pointers, as on the board. MinGW has no `-m32` and no
   sanitizers, so run these on Linux; on Windows, WSL is enough.
 - After a test change, run the suites on both pointer sizes before committing: `run.py` on Windows or Linux, and
   `run.py --m32` on Linux.
-- `--coverage` writes gcov data into `build_host/`; gcovr (7.2 or later) makes the report, run from `runit-esp/`.
+- `--coverage` writes gcov data into `build_host/`; gcovr (8 or later) makes the report, run from `runit-esp/`. A
+  source built by several suites or variants (`errors.c` with other options) has its functions on other lines in each:
+  `--merge-mode-functions=separate` keeps them apart, which gcovr otherwise refuses. Ubuntu's own gcovr 7.2 does not
+  read GCC 15's data: install it with pipx.
 - clangd in the tests needs the workspace's `--query-driver` to cover the host gcc (`**/gcc*`, `runit.code-workspace`).
 
 Tested with WinLibs gcc 16.2 (UCRT, posix threads) and Python 3.11 on Windows 11, and gcc 15.2 and Python 3.14 on
@@ -50,7 +53,8 @@ python tests/host/run.py --list             # suites, variants and tests, withou
 | `--cc CC` | the compiler (default: `$CC` or `gcc`) |
 
 Each test file becomes one executable. Objects are kept in `build_host/` (ignored by git) and rebuilt only when a
-source, a header it includes or a flag changes. The harness and the vendored code are built once per variant; a
+source, a header it includes or a flag changes, or when a header is added to or taken from an include folder (it
+may hide another one). The harness and the vendored code are built once per variant; a
 suite's sources, fakes and tests are built in its own folder, because another suite builds the same source with other
 include folders. The exit code is 0 only when every test passed.
 
@@ -72,7 +76,11 @@ and `tests/host/host_test/` (the harness's own suite, named `host`). Every key i
   "defines":  {"MY_OPTION": "4", "OTHER": null},
   "cflags":   [],
   "target":   "esp32s3",
-  "variants": {"s3": {"target": "esp32s3"}, "esp32": {"target": "esp32", "defines": {"X": "1"}}}
+  "config":   {"CONFIG_ERRORS_INFO": "y"},
+  "timeout":  120,
+  "slow":     ["test_timer_wrap.c"],
+  "variants": {"s3": {"target": "esp32s3"}, "esp32": {"target": "esp32", "defines": {"X": "1"}},
+               "small": {"config": {"CONFIG_ERRORS_POOL_BLOCKS": "8"}}}
 }
 ```
 
@@ -83,6 +91,15 @@ and `tests/host/host_test/` (the harness's own suite, named `host`). Every key i
   example `board_time` for `errors`) is written once, in that dependency's suite.
 - `defines` with `null` undefines a name. A variant adds its `defines` and `cflags` to the suite's.
 - `target` (default `esp32s3`) picks `config/sdkconfig.<target>`.
+- `config` sets options of the components' `Kconfig.runit` otherwise than `config/runit.config` does, with values as
+  that file writes them (`"y"`, `"n"`, `"8"`). A variant adds its `config` to the suite's. Use it to test code under
+  another configuration, such as a pool size that changes the code's path; an option no `Kconfig.runit` has is an
+  error.
+- `timeout` is the seconds an executable of the suite may run when that is more than `--timeout`: for a test that
+  walks the tick count a long way (to its wrap, for example), which takes the harness some tens of seconds.
+- `slow` lists test files that `--sanitize` and `--coverage` do not run: one whose time goes into walking the tick
+  count, which their instrumentation makes several minutes long. The run prints a `SKIP` line for each and counts them
+  in its summary; the other modes run them.
 
 ## How a test executable runs
 
@@ -115,7 +132,8 @@ macOS has neither, so a suite with a linker set does not build there.
 - These fail the test, as they would crash or assert on the board: a wait inside a critical section or in an
   interrupt handler (`host_isr_set`); leaving a critical section that is not held; a critical section still held at
   the end of a test; a task function that returns; tasks that wake each other forever (`host_idle` gives up after
-  100 000 passes); a failed `configASSERT`.
+  100 000 passes); a failed `configASSERT` or C `assert()`; a call of `abort()` (a panic on the board). Run code
+  that must fail so in `HOST_EXPECT_FAIL`.
 
 | Call | Does |
 |---|---|
@@ -143,6 +161,7 @@ else is added at the boundary of the suite that needs it, as a fake in its `host
 | `esp_system.h` | `esp_restart`, `esp_reset_reason` (power-on), free heap sizes | `HOST_EXPECT_RESTART`, `host_restart_count`, `host_reset_reason_set` |
 | `esp_timer.h` | on kernel timers; periods rounded up to ticks | through time |
 | `esp_attr.h`, `esp_compiler.h` | placement attributes empty, `likely` and `unlikely` | |
+| `assert.h`, `stdlib.h` | the C library's, with a failed `assert()` and `abort()` failing the test | `HOST_EXPECT_FAIL` |
 
 Drivers, NVS, Wi-Fi, NimBLE, lwIP and the ROM are not in the base.
 

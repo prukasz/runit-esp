@@ -1,0 +1,6 @@
+{
+  "sources": ["nvs_store.c"],
+  "includes": [".", "errors", "../utils"],
+  "deps": ["errors", "crc"],
+  "support": ["fake_nvs_ram.c"]
+}

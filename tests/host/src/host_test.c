@@ -34,19 +34,15 @@ const char* host_expect_fail_end(void) {
   return s_caught ? s_message : NULL;
 }
 
-void host_fail(const char* format, ...) {
-  char message[HOST_FAIL_LEN];
-  va_list args;
-  va_start(args, format);
-  vsnprintf(message, sizeof message, format, args);
-  va_end(args);
+/** @brief host_fail and host_fail_at: the failure, its message made already, reported at `line`. */
+static void __attribute__((__noreturn__)) fail_at(unsigned line, const char* message) {
   if (s_expecting && !host_in_task()) {
     s_expecting = false;
     s_caught = true;
-    memcpy(s_message, message, sizeof s_message);
+    snprintf(s_message, sizeof s_message, "%s", message);
     longjmp(s_expect_point, 1);
   }
-  memcpy(s_message, message, sizeof s_message); /* Unity keeps the pointer until it prints */
+  snprintf(s_message, sizeof s_message, "%s", message); /* Unity keeps the pointer until it prints */
   if (host_in_task()) {
     /* Unity's jump out of the test belongs to the test's thread: a task's thread cannot take it. */
     fflush(stdout);
@@ -56,12 +52,38 @@ void host_fail(const char* format, ...) {
     fflush(stdout);
     _Exit(1);
   }
-  UnityFail(s_message, Unity.CurrentTestLineNumber);
+  UnityFail(s_message, line);
   __builtin_unreachable();
+}
+
+void host_fail(const char* format, ...) {
+  char message[HOST_FAIL_LEN];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof message, format, args);
+  va_end(args);
+  fail_at((unsigned)Unity.CurrentTestLineNumber, message);
+}
+
+void host_fail_at(unsigned line, const char* format, ...) {
+  char message[HOST_FAIL_LEN];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof message, format, args);
+  va_end(args);
+  fail_at(line, message);
 }
 
 void host_assert_failed(const char* expr, const char* file, int line) {
   host_fail("configASSERT(%s) failed at %s:%d", expr, file, line);
+}
+
+void host_c_assert_failed(const char* expr, const char* file, int line) {
+  host_fail("assert(%s) failed at %s:%d", expr, file, line);
+}
+
+void host_abort(const char* file, int line) {
+  host_fail("abort() called at %s:%d", file, line);
 }
 
 void host_reset(void) {

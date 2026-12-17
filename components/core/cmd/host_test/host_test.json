@@ -1,0 +1,5 @@
+{
+  "sources": ["cmd.c"],
+  "includes": [".", "errors", "../utils"],
+  "deps": ["errors"]
+}

@@ -3,6 +3,9 @@
  * @brief The mistakes the harness catches in the test's own thread: each one fails the test, as it would crash or
  *        assert on the board, instead of passing by luck.
  */
+#include <assert.h>
+#include <stdlib.h>
+
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -43,6 +46,16 @@ void test_fault_failed_config_assert(void) {
   const int zero = 0;
 
   HOST_EXPECT_FAIL("configASSERT(zero == 1)", configASSERT(zero == 1));
+}
+
+void test_fault_failed_c_assert(void) {
+  const int zero = 0;
+
+  HOST_EXPECT_FAIL("assert(zero == 1) failed", assert(zero == 1));
+}
+
+void test_fault_abort(void) {
+  HOST_EXPECT_FAIL("abort() called at ", abort());
 }
 
 void test_fault_failed_esp_error_check(void) {

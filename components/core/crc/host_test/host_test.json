@@ -1,0 +1,5 @@
+{
+  "sources": ["esp/crc_esp.c"],
+  "includes": ["."],
+  "support": ["fake_rom_crc.c"]
+}

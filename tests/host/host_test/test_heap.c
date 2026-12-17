@@ -84,7 +84,11 @@ void test_heap_limit_is_a_budget_from_now_on(void) {
 }
 
 void test_heap_reset_lifts_the_limit_between_tests(void) {
-  /* runs after test_heap_limit_is_a_budget_from_now_on: host_reset lifted its limit */
+  host_heap_limit(64);
+  host_heap_fail_after(0);
+
+  host_reset(); /* what runs before every test */
+
   void* p = heap_caps_malloc(1024, MALLOC_CAP_INTERNAL);
 
   TEST_ASSERT_NOT_NULL(p);
@@ -112,10 +116,24 @@ void test_heap_aligned_alloc_is_aligned(void) {
   heap_caps_aligned_free(p);
 }
 
-void test_heap_free_heap_size_is_the_default_pools_free_bytes(void) {
-  TEST_ASSERT_EQUAL_UINT32(heap_caps_get_free_size(MALLOC_CAP_DEFAULT), esp_get_free_heap_size());
-  TEST_ASSERT_EQUAL_UINT32(heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
-                           esp_get_free_internal_heap_size());
+void test_heap_free_heap_size_drops_by_a_default_block(void) {
+  const uint32_t heap = esp_get_free_heap_size();
+  const uint32_t internal = esp_get_free_internal_heap_size();
+
+  void* p = heap_caps_malloc(100, MALLOC_CAP_DEFAULT); /* the default pool is the internal one */
+
+  TEST_ASSERT_EQUAL_UINT32(heap - 100, esp_get_free_heap_size());
+  TEST_ASSERT_EQUAL_UINT32(internal - 100, esp_get_free_internal_heap_size());
+  heap_caps_free(p);
+  TEST_ASSERT_EQUAL_UINT32(heap, esp_get_free_heap_size());
+}
+
+void test_heap_no_leak_fails_on_a_block_left_in_use(void) {
+  void* volatile p = NULL; /* set inside HOST_EXPECT_FAIL, which jumps out */
+
+  HOST_EXPECT_FAIL("heap leaked: ", TEST_ASSERT_NO_LEAK(p = heap_caps_malloc(32, MALLOC_CAP_DEFAULT)));
+
+  heap_caps_free(p);
 }
 
 void test_heap_no_leak_sees_a_balanced_statement(void) {

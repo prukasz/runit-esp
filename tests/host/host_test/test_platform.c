@@ -99,6 +99,11 @@ void test_reset_reason_is_power_on_unless_set(void) {
 }
 
 void test_reset_reason_and_restarts_are_back_in_the_next_test(void) {
+  host_reset_reason_set(ESP_RST_BROWNOUT);
+  HOST_EXPECT_RESTART(esp_restart());
+
+  host_reset(); /* what runs before every test */
+
   TEST_ASSERT_EQUAL(ESP_RST_POWERON, esp_reset_reason());
   TEST_ASSERT_EQUAL_UINT32(0, host_restart_count());
 }

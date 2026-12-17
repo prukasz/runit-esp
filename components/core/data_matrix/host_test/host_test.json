@@ -1,0 +1,9 @@
+{
+  "sources":  ["data_matrix.c", "router/data_matrix_router.c"],
+  "includes": [".", "router"],
+  "deps":     ["router"],
+  "variants": {
+    "default": {},
+    "max":     {"config": {"CONFIG_DATA_MATRIX_PORTS": "254", "CONFIG_DATA_MATRIX_TARGETS": "16"}}
+  }
+}

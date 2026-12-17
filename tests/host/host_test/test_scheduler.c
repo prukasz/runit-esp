@@ -196,8 +196,11 @@ void test_queue_send_in_test_times_out_while_full(void) {
   QueueHandle_t q = xQueueCreate(1, sizeof(int));
   const int v = 1;
   TEST_ASSERT_EQUAL(pdPASS, xQueueSend(q, &v, 0));
+  const TickType_t start = xTaskGetTickCount();
 
   TEST_ASSERT_EQUAL(errQUEUE_FULL, xQueueSend(q, &v, 4));
+
+  TEST_ASSERT_EQUAL_UINT32(start + 4, xTaskGetTickCount());
   vQueueDelete(q);
 }
 
@@ -264,14 +267,36 @@ void test_semaphore_take_in_test_waits_for_a_task_to_give(void) {
   vSemaphoreDelete(s_sem);
 }
 
-void test_recursive_mutex_is_taken_again_by_its_holder(void) {
-  SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+static SemaphoreHandle_t s_mutex;
+static BaseType_t s_other_took;
 
-  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTakeRecursive(m, 0));
-  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTakeRecursive(m, 0));
-  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGiveRecursive(m));
-  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGiveRecursive(m));
-  vSemaphoreDelete(m);
+static void take_mutex_task(void* arg) {
+  s_other_took = xSemaphoreTakeRecursive(s_mutex, 0);
+  if (s_other_took == pdTRUE) {
+    xSemaphoreGiveRecursive(s_mutex);
+  }
+  vTaskDelete(NULL);
+}
+
+/** @brief Whether another task can take s_mutex now. */
+static BaseType_t other_task_takes(void) {
+  s_other_took = -1;
+  xTaskCreate(take_mutex_task, "take", STACK, NULL, 5, NULL);
+  host_idle();
+  return s_other_took;
+}
+
+void test_recursive_mutex_is_held_until_its_holder_gives_it_as_often_as_it_took_it(void) {
+  s_mutex = xSemaphoreCreateRecursiveMutex();
+  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTakeRecursive(s_mutex, 0));
+  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTakeRecursive(s_mutex, 0));
+
+  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGiveRecursive(s_mutex));
+  TEST_ASSERT_EQUAL(pdFALSE, other_task_takes()); /* taken twice, given once: still held */
+  TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGiveRecursive(s_mutex));
+
+  TEST_ASSERT_EQUAL(pdTRUE, other_task_takes());
+  vSemaphoreDelete(s_mutex);
 }
 
 static EventGroupHandle_t s_group;

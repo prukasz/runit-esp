@@ -1,0 +1,6 @@
+{
+  "sources": ["board_id.c", "esp/board_id_esp.c"],
+  "includes": [".", "internal", "../cmd", "../cmd/errors"],
+  "deps": ["nvs_store"],
+  "support": ["fake_app_desc.c"]
+}

@@ -61,6 +61,7 @@ class Variant:
     target: str
     defines: dict
     cflags: list
+    config: dict = field(default_factory=dict)  # runit.config options set otherwise: name -> value as in the file
 
 
 @dataclass
@@ -73,6 +74,8 @@ class Suite:
     deps: list               # other suites whose sources and includes it builds with
     support: list            # fakes and helpers, from dir
     tests: list              # test files, from dir
+    timeout: float = 0       # seconds an executable of it needs at least, over --timeout ("timeout"; 0: none)
+    slow: list = field(default_factory=list)  # test files not run with --sanitize or --coverage ("slow")
     variants: list = field(default_factory=list)
 
 
@@ -86,7 +89,8 @@ def load_suite(manifest: Path) -> Suite:
         m = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         fail(f"{manifest}: {e}")
-    known = {"sources", "includes", "deps", "support", "tests", "defines", "cflags", "target", "variants"}
+    known = {"sources", "includes", "deps", "support", "tests", "defines", "cflags", "target", "variants", "config",
+             "timeout", "slow"}
     unknown = set(m) - known
     if unknown:
         fail(f"{manifest}: unknown keys {sorted(unknown)}")
@@ -96,19 +100,37 @@ def load_suite(manifest: Path) -> Suite:
     tests = m.get("tests")
     if tests is None:
         tests = sorted(p.name for p in dir.glob("test_*.c"))
-    base = Variant("default", m.get("target", DEFAULT_TARGET), dict(m.get("defines", {})), list(m.get("cflags", [])))
+    base = Variant("default", m.get("target", DEFAULT_TARGET), dict(m.get("defines", {})), list(m.get("cflags", [])),
+                   dict(m.get("config", {})))
     suite = Suite(name, root, dir, m.get("sources", []), m.get("includes", []), m.get("deps", []),
                   m.get("support", []), tests)
+    timeout = m.get("timeout", 0)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout < 0:
+        fail(f"{manifest}: timeout is seconds, a number of 0 or more")
+    suite.timeout = float(timeout)
+    slow = m.get("slow", [])
+    if not isinstance(slow, list) or any(t not in tests for t in slow):
+        fail(f"{manifest}: slow is a list of the suite's test files")
+    suite.slow = slow
     variants = m.get("variants") or {}
     if not variants:
         suite.variants = [base]
     for vname, v in variants.items():
         defines = dict(base.defines)
         defines.update(v.get("defines", {}))
-        suite.variants.append(Variant(vname, v.get("target", base.target), defines, base.cflags + v.get("cflags", [])))
+        config = dict(base.config)
+        config.update(v.get("config", {}))
+        suite.variants.append(Variant(vname, v.get("target", base.target), defines, base.cflags + v.get("cflags", []),
+                                      config))
+    options = kconfig_options()
     for v in suite.variants:
         if not (ESP / "config" / f"sdkconfig.{v.target}").exists():
             fail(f"{manifest}: no config/sdkconfig.{v.target}")
+        for name, value in v.config.items():
+            if name not in options:
+                fail(f"{manifest}: config {name} is no option of a Kconfig.runit")
+            if not isinstance(value, str):
+                fail(f"{manifest}: config {name}: give the value as runit.config has it, as a string (\"y\", \"4\")")
     return suite
 
 
@@ -184,9 +206,19 @@ def gen_sdkconfig(target: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def gen_kconfig() -> dict:
-    """kconfig/<folder>.h for every Kconfig.runit, as tools/runit_config.py makes them: a bool is always 1 or 0."""
+def kconfig_options() -> set:
+    """The CONFIG_ names of every Kconfig.runit."""
+    names = set()
+    for kc in sorted((ESP / "components").glob("**/Kconfig.runit")):
+        names.update("CONFIG_" + n for n in CONFIG_RE.findall(kc.read_text(encoding="utf-8")))
+    return names
+
+
+def gen_kconfig(overrides: dict) -> dict:
+    """kconfig/<folder>.h for every Kconfig.runit, as tools/runit_config.py makes them: a bool is always 1 or 0.
+    `overrides` (a variant's "config") sets options otherwise than runit.config: "y" or "n" for a bool."""
     values = read_config(ESP / "config" / "runit.config")
+    values.update(overrides)
     headers = {}
     for kc in sorted((ESP / "components").glob("**/Kconfig.runit")):
         text = kc.read_text(encoding="utf-8")
@@ -398,13 +430,19 @@ class Exe:
     path: Path
 
 
+def headers_in(dirs: list) -> list:
+    """Every header under the folders, by its path: a header added in front of another one (a fake of a system or a
+    firmware header) leaves the objects' dependency files naming the one it hides, so a new set means a new build."""
+    return sorted({str(h) for d in dirs if d.is_dir() for h in d.rglob("*.h")})
+
+
 def build_variant(b: Build, suites: dict, suite: Suite, v: Variant, pool) -> tuple:
     """Builds every test file of one variant. Returns (executables, errors)."""
-    key = flags_key(v.target, v.defines, v.cflags, b.mode_flags, b.cc)
+    key = flags_key(v.target, v.defines, v.cflags, v.config, b.mode_flags, b.cc, headers_in([HOST / "include"]))
     base = BUILD / key
     cfg = base / "cfg"
     write_if_changed(cfg / "sdkconfig.h", gen_sdkconfig(v.target))
-    for name, text in gen_kconfig().items():
+    for name, text in gen_kconfig(v.config).items():
         write_if_changed(cfg / "kconfig" / f"{name}.h", text)
 
     chain = with_deps(suites, suite)
@@ -425,6 +463,11 @@ def build_variant(b: Build, suites: dict, suite: Suite, v: Variant, pool) -> tup
     # object (and its coverage data) per build keeps both up to date.
     objdir = base / "obj"
     suite_objdir = base / "suites" / suite.name
+    stamp = suite_objdir / "headers.json"
+    headers = json.dumps(headers_in(includes), indent=0) + "\n"
+    if stamp.exists() and stamp.read_text(encoding="utf-8") != headers:
+        shutil.rmtree(suite_objdir)
+    write_if_changed(stamp, headers)
     jobs = []  # (src, obj, flags)
     for src in sorted((HOST / "src").glob("*.c")):
         jobs.append((src, obj_path(objdir, src), harness_flags))
@@ -583,9 +626,13 @@ def main():
         write_compile_db(b)
         for e in build_errors:
             print(f"BUILD FAILED {e}")
+        skipped = []
+        if a.sanitize or a.coverage:  # what a suite keeps out of an instrumented run is said, not left out silently
+            skipped = [e for e in exes if e.test_file.name in suites[e.suite].slow]
+            exes = [e for e in exes if e not in skipped]
         if a.filters:  # an executable with no test selected is not run
             exes = [e for e in exes if any(f in t for t in test_names(e.test_file) for f in a.filters)]
-        futures = [pool.submit(run_exe, e, a.filters, a.timeout, a.strict) for e in exes]
+        futures = [pool.submit(run_exe, e, a.filters, max(a.timeout, suites[e.suite].timeout), a.strict) for e in exes]
         results = [f.result() for f in futures]
 
     total = failures = ignored = 0
@@ -601,8 +648,11 @@ def main():
         else:
             print(f"FAIL  {label}  {r.note}".rstrip())
             print("      " + r.output.strip().replace("\n", "\n      "))
+    for e in skipped:
+        print(f"SKIP  {e.suite}/{e.variant}/{e.test_file.name}  (slow in its host_test.json: not with --sanitize or --coverage)")
     bad = [r for r in results if not r.ok]
     print(f"\n{total} tests, {failures} failures, {ignored} ignored in {len(results)} executables"
+          f"{f', {len(skipped)} skipped' if skipped else ''}"
           f"{f', {len(build_errors)} build errors' if build_errors else ''}")
     if a.coverage:
         print(f"coverage data: {BUILD} (gcov or gcovr)")

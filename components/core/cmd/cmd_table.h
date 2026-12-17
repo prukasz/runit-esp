@@ -61,7 +61,9 @@ typedef struct __attribute__((packed)) {
   static err_h fn(CMD_F_PARAMS) {                                                                                 \
     args_t args;                                                                                                  \
     ERR_CHECK(in.len == sizeof(args), ERR_CMD_BAD_LEN, .got = (uint16_t)in.len, .need = (uint16_t)sizeof(args));  \
-    memcpy(&args, in.data, sizeof(args));                                                                         \
+    if (sizeof(args) > 0) { /* cmd_none_t: in.data may be NULL, which memcpy may not take */                      \
+      memcpy(&args, in.data, sizeof(args));                                                                       \
+    }                                                                                                             \
     return fn##_body(ctx, &args, out);                                                                            \
   }                                                                                                               \
   static err_h fn##_body(ctx_t* c CMD_UNUSED, const args_t* args CMD_UNUSED, cmd_out_t* out CMD_UNUSED)

@@ -28,6 +28,12 @@
 void host_fail(const char* format, ...) __attribute__((__noreturn__, format(printf, 1, 2)));
 
 /**
+ * @brief host_fail reported at `line` of the test file: the harness's assertions (host_assert.h) fail with it, so a
+ *        failed one names its own line and HOST_EXPECT_FAIL can catch it.
+ */
+void host_fail_at(unsigned line, const char* format, ...) __attribute__((__noreturn__, format(printf, 2, 3)));
+
+/**
  * @brief Puts the harness back as it was before the first test: the log, heap faults, random numbers, restarts and
  *        the interrupt flag. The kernel and the code under test keep their state: a test file is one boot.
  */

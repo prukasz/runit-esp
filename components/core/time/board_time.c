@@ -6,6 +6,7 @@
 
 #include "board_time.h"
 
+#include <stddef.h>
 #include <sys/time.h>
 
 #include "esp_rom_sys.h"

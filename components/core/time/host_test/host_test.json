@@ -1,0 +1,5 @@
+{
+  "sources":  ["board_time.c"],
+  "includes": ["."],
+  "support":  ["fake_clock.c"]
+}

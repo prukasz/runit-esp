@@ -1,0 +1,5 @@
+{
+  "sources":  ["router_queue.c", "router_request.c"],
+  "includes": [".", "errors", "internal"],
+  "deps":     ["data_matrix", "timer"]
+}
