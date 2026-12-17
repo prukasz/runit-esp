@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_mqtt_codec.c", "sys_mqtt_topic.c", "sys_mqtt_client.c"],
+  "includes": [".", "errors"],
+  "deps":     ["errors"]
+}
