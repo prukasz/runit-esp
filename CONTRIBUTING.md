@@ -26,6 +26,7 @@ The JSON descriptors (devices, contracts, providers, VM blocks, error texts) liv
 
 ## Tests
 
-A module's tests run on a PC, against the board's real configuration: `python tests/host/run.py` (gcc and Python 3). They
-live in the module's `host_test/` folder. Read `tests/README.md` before writing one; the harness is described in
+A module's tests run on a PC, against the board's real configuration: `python tests/host/run.py`. They need gcc and
+Python 3 only; what to install on Windows and Linux is in `tests/host/README.md` ("Requirements"). They live in the
+module's `host_test/` folder. Read `tests/README.md` before writing one; the harness is described in
 `tests/host/README.md`. A change to a module's logic comes with tests that fail without it.

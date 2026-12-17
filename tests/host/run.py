@@ -38,7 +38,8 @@ WARN_FLAGS = [
     "-Wno-error=deprecated-declarations", "-Wno-error=extra", "-Wno-unused-parameter", "-Wno-sign-compare",
     "-Wno-enum-conversion", "-Wno-old-style-declaration", "-D_GNU_SOURCE",
 ]
-HOST_FLAGS = ["-pthread", "-g", "-Og", "-fno-omit-frame-pointer", "-DUNITY_SKIP_DEFAULT_RUNNER"]
+# UNITY_SUPPORT_64: the firmware's times are 64-bit, and Unity leaves 64-bit asserts out by itself with 4-byte pointers.
+HOST_FLAGS = ["-pthread", "-g", "-Og", "-fno-omit-frame-pointer", "-DUNITY_SKIP_DEFAULT_RUNNER", "-DUNITY_SUPPORT_64"]
 # Vendored code keeps its own style: only errors stop it, its warnings are not ours to fix.
 VENDOR_FLAGS = ["-std=gnu23", "-D_GNU_SOURCE", "-w"]
 
@@ -272,7 +273,11 @@ def up_to_date(obj: Path, dep: Path, cmd_file: Path, cmd: str) -> bool:
         return False
     t = obj.stat().st_mtime
     text = dep.read_text(encoding="utf-8").replace("\\\n", " ")
-    _, _, files = text.partition(":")
+    # The target ends at a colon and a space: a Windows path has a colon too ("C:\..."), but no space after it.
+    parts = re.split(r":\s", text, maxsplit=1)
+    if len(parts) != 2:
+        return False
+    files = parts[1]
     for f in re.split(r"(?<!\\)\s+", files.strip()):
         f = f.replace("\\ ", " ")
         if not f:
@@ -403,22 +408,26 @@ def build_variant(b: Build, suites: dict, suite: Suite, v: Variant, pool) -> tup
         write_if_changed(cfg / "kconfig" / f"{name}.h", text)
 
     chain = with_deps(suites, suite)
+    vendor_inc = [VENDOR / "fake-freertos" / "freertos", VENDOR / "unity"]
     includes = [cfg, HOST / "include"]
     for s in chain:
         includes += [s.root / i for i in s.includes]
     # The suite's own host_test/ first, then its dependencies', whose fakes come with their sources (below).
     includes += [suite.dir] + [s.dir for s in reversed(chain) if s is not suite]
-    includes += [VENDOR / "fake-freertos" / "freertos", VENDOR / "unity"]
-    inc = [f"-I{p}" for p in includes]
     common = b.mode_flags + define_flags(v.defines) + v.cflags
-    ours = WARN_FLAGS + HOST_FLAGS + common + inc
-    vendor = VENDOR_FLAGS + HOST_FLAGS + common + inc
+    ours = WARN_FLAGS + HOST_FLAGS + common + [f"-I{p}" for p in includes + vendor_inc]
+    # The harness and the vendored code see no suite's folders: one build of them serves every suite of a variant.
+    base_inc = [f"-I{p}" for p in [cfg, HOST / "include"] + vendor_inc]
+    harness_flags = WARN_FLAGS + HOST_FLAGS + common + base_inc + [f"-I{HOST / 'src'}"]
+    vendor = VENDOR_FLAGS + HOST_FLAGS + common + base_inc
 
+    # The suite's own objects are its own: another suite builds the same source with other include folders, and one
+    # object (and its coverage data) per build keeps both up to date.
     objdir = base / "obj"
+    suite_objdir = base / "suites" / suite.name
     jobs = []  # (src, obj, flags)
-    harness = sorted((HOST / "src").glob("*.c"))
-    for src in harness:
-        jobs.append((src, obj_path(objdir, src), ours + [f"-I{HOST / 'src'}"]))
+    for src in sorted((HOST / "src").glob("*.c")):
+        jobs.append((src, obj_path(objdir, src), harness_flags))
     for src in sorted((VENDOR / "fake-freertos" / "stubs").glob("*.c")) + [VENDOR / "unity" / "unity.c"]:
         jobs.append((src, obj_path(objdir, src), vendor))
     for s in chain:
@@ -426,14 +435,14 @@ def build_variant(b: Build, suites: dict, suite: Suite, v: Variant, pool) -> tup
             src = s.root / rel
             if not src.exists():
                 return [], [f"suite {s.name}: no source {src}"]
-            jobs.append((src, obj_path(objdir, src), ours))
+            jobs.append((src, obj_path(suite_objdir, src), ours))
     # A dependency's fakes stand in for what its sources need, so they come with them.
     for s in chain:
         for rel in s.support:
             src = s.dir / rel
             if not src.exists():
                 return [], [f"suite {s.name}: no support file {src}"]
-            jobs.append((src, obj_path(objdir, src), ours))
+            jobs.append((src, obj_path(suite_objdir, src), ours))
     shared = [j[1] for j in jobs]
 
     exe_dir = BUILD / "bin" / suite.name / v.name
@@ -444,7 +453,7 @@ def build_variant(b: Build, suites: dict, suite: Suite, v: Variant, pool) -> tup
             return [], [f"suite {suite.name}: no test file {test}"]
         runner = base / "runners" / suite.name / (test.stem + "_runner.c")
         gen_runner(test, runner)
-        t_obj = obj_path(objdir, test)
+        t_obj = obj_path(suite_objdir, test)
         r_obj = base / "runners" / suite.name / (test.stem + "_runner.o")
         jobs.append((test, t_obj, ours))
         jobs.append((runner, r_obj, ours))

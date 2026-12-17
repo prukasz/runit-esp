@@ -11,3 +11,7 @@ __pycache__/
 .vscode/*
 !.vscode/tasks.json
 !.vscode/extensions.json
+
+# gcov reports that gcov or gcovr leave in the folder they run in (tests/host/run.py --coverage).
+*.gcov
+*.gcov.json.gz

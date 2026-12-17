@@ -4,7 +4,27 @@ Runs the firmware's C code on a PC: real FreeRTOS headers over a kernel model, a
 firmware tasks really run, and stand-ins for the parts of ESP-IDF that firmware modules use. The rules for writing
 tests are in [../README.md](../README.md).
 
-Needs gcc (on Windows, MinGW-w64 with posix threads, for example the WinLibs UCRT build) and Python 3.9 or later.
+## Requirements
+
+gcc with C23 (`-std=gnu23`, gcc 14 or later) and Python 3.9 or later, nothing else: Unity and fake-freertos are in
+`vendor/`, and ESP-IDF is not needed.
+
+| System | Install | What runs |
+|---|---|---|
+| Windows | `winget install BrechtSanders.WinLibs.POSIX.UCRT` (MinGW-w64 with posix threads), and Python | every suite, `--coverage` |
+| Linux (Debian, Ubuntu, WSL) | `sudo apt install gcc python3 gcc-multilib` | everything: also `--sanitize` and `--m32` |
+| either, for coverage reports | `pip install gcovr` (or `sudo apt install gcovr`) | `gcovr --root . build_host` after `--coverage` |
+
+- The MinGW build must be the posix-threads one: the scheduler runs each task on a pthread.
+- `gcc-multilib` is only for `--m32`, which builds with 4-byte pointers, as on the board. MinGW has no `-m32` and no
+  sanitizers, so run these on Linux; on Windows, WSL is enough.
+- After a test change, run the suites on both pointer sizes before committing: `run.py` on Windows or Linux, and
+  `run.py --m32` on Linux.
+- `--coverage` writes gcov data into `build_host/`; gcovr (7.2 or later) makes the report, run from `runit-esp/`.
+- clangd in the tests needs the workspace's `--query-driver` to cover the host gcc (`**/gcc*`, `runit.code-workspace`).
+
+Tested with WinLibs gcc 16.2 (UCRT, posix threads) and Python 3.11 on Windows 11, and gcc 15.2 and Python 3.14 on
+Ubuntu 26.04 (WSL).
 
 ## Running
 
@@ -30,7 +50,9 @@ python tests/host/run.py --list             # suites, variants and tests, withou
 | `--cc CC` | the compiler (default: `$CC` or `gcc`) |
 
 Each test file becomes one executable. Objects are kept in `build_host/` (ignored by git) and rebuilt only when a
-source, a header it includes or a flag changes. The exit code is 0 only when every test passed.
+source, a header it includes or a flag changes. The harness and the vendored code are built once per variant; a
+suite's sources, fakes and tests are built in its own folder, because another suite builds the same source with other
+include folders. The exit code is 0 only when every test passed.
 
 Every run also writes `build_host/compile_commands.json`, which clangd reads for `tests/host/` and every `host_test/`
 (`.clangd`); the workspace's `--query-driver` covers the host gcc, so clangd finds its system headers.
