@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_watch.c", "sys_watch_client.c", "router/sys_watch_router.c"],
+  "includes": [".", "errors", "router", "internal"],
+  "deps":     ["sys_session", "crc"]
+}
