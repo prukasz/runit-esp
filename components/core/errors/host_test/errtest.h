@@ -1,7 +1,7 @@
 /**
  * @file errtest.h
  * @brief The test module of the errors suite: tags of every kind (no severity, low, critical, a full payload), and
- *        what every test file of the suite uses to see the pool. A test file defines the module (ERR_MODULE_DEFINE).
+ *        what every test file of the suite uses to see the pool. errtest.c registers MODULE_ID_ERRTEST once.
  */
 #pragma once
 
@@ -23,6 +23,9 @@ ERR_TAGS_DECLARE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
 
 /** @brief A tag of a module no one registered. */
 #define ERR_T_UNKNOWN ERR_TAG(0xF1, 7)
+
+/** @brief Forces fake board_time_set() to fail while `fail` is true (defined in fake_board_time.c). */
+void fake_board_time_fail_set(bool fail);
 
 /**
  * @brief How many nodes the pool can still give: takes them all until the pool-empty node comes, then frees them.

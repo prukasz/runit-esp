@@ -10,6 +10,12 @@
 
 /** @brief What board_time_set moved the clock by, from the uptime; 0 until it is set. */
 static uint64_t s_offset_ms;
+/** @brief When true, board_time_set refuses to set the clock. */
+static bool s_fail_set;
+
+void fake_board_time_fail_set(bool fail) {
+  s_fail_set = fail;
+}
 
 uint64_t board_time_uptime_ms(void) {
   return host_now_ms();
@@ -33,6 +39,9 @@ uint64_t board_time_unix_ms(void) {
 }
 
 bool board_time_set(uint64_t unix_ms) {
+  if (s_fail_set) {
+    return false;
+  }
   s_offset_ms = unix_ms - board_time_uptime_ms();
   return true;
 }

@@ -16,8 +16,6 @@
 #include "host_log.h"
 #include "host_test.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 #define POOL     CONFIG_ERRORS_POOL_BLOCKS
 #define LOG_TAG  "err_log.c"
 #define TEXT_MAX (CONFIG_ERRORS_LOG_LINE_LEN - 1) /* a line's characters, without its end */

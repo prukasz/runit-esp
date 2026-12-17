@@ -23,8 +23,6 @@
 #include "host_test.h"
 
 /** @brief The errors test module (errtest.h), for a probe's failure. */
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 /* ---- the test module's events ----------------------------------------------------------------------------------- */
 
 /** @brief The test module's numbers: no firmware module has them. */

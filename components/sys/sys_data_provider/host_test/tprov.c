@@ -7,8 +7,6 @@
 
 #include "provtest.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 tprov_seen_t tprov_seen[256];
 tprov_pkt_t tprov_log[TPROV_LOG_MAX];
 uint32_t tprov_logged;

@@ -13,8 +13,6 @@
 #include "host_freertos.h"
 #include "host_test.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 #define POOL CONFIG_ERRORS_POOL_BLOCKS
 
 /** @brief The clock every test sets first, and its little-endian bytes in a record. */

@@ -1,7 +1,7 @@
 {
   "sources": ["errors.c", "err_pool.c", "err_tags.c", "err_log.c", "err_record.c", "err_sink.c"],
   "includes": [".", "errors", "internal", "../utils", "../time"],
-  "support": ["fake_board_time.c"],
+  "support": ["fake_board_time.c", "errtest.c"],
   "variants": {
     "default": {},
     "sizes": {"config": {"CONFIG_ERRORS_POOL_BLOCKS": "200", "CONFIG_ERRORS_POOL_BLOCK_SIZE": "48",

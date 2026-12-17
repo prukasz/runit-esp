@@ -9,8 +9,6 @@
 
 #include "host_test.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 /* The pool's size: 32 in config/runit.config; the suite's variants build it with other sizes too. */
 #define POOL CONFIG_ERRORS_POOL_BLOCKS
 

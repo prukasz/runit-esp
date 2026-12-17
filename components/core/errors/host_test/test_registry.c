@@ -12,8 +12,6 @@
 
 #include "host_test.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 /** @brief How many modules are registered: every module number looked up. */
 static uint32_t registered_modules(void) {
   uint32_t n = 0;

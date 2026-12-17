@@ -8,8 +8,6 @@
 
 #include "devtest.h"
 
-ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
-
 char tspy_trace[1024];
 uint8_t tspy_fail[SYS_DEVICE_COUNT];
 tspy_seen_t tspy_seen[SYS_DEVICE_COUNT];
