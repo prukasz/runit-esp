@@ -16,6 +16,10 @@ bool host_wait_until(bool (*ready)(void* ctx), void* ctx, TickType_t ticks, cons
 /** @brief Whether the caller is a task (false: the test's own thread). */
 bool host_in_task(void);
 
+/** @brief Ends a task that called esp_restart() inside HOST_EXPECT_RESTART, and completes the jump on the test thread. */
+void host_task_restart(void) __attribute__((__noreturn__));
+void host_restart_finish(void) __attribute__((__noreturn__));
+
 /** @brief host_reset's and host_verify's parts, one per source. */
 void host_freertos_reset(void);
 void host_freertos_verify(bool report); /* report: fail the test, else only clear */

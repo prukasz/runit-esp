@@ -90,6 +90,21 @@ void test_restart_ends_the_statement_and_is_counted(void) {
   TEST_ASSERT_EQUAL_UINT32(1, host_restart_count());
 }
 
+static void restart_task(void* arg) {
+  (void)arg;
+  esp_restart();
+}
+
+void test_restart_from_a_task_is_caught_by_expect_restart(void) {
+  TaskHandle_t h = NULL;
+  TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(restart_task, "rst", 4096, NULL, 5, &h));
+
+  HOST_EXPECT_RESTART(host_idle());
+
+  TEST_ASSERT_EQUAL_UINT32(1, host_restart_count());
+  TEST_ASSERT_TRUE(host_task_ended(h));
+}
+
 void test_reset_reason_is_power_on_unless_set(void) {
   TEST_ASSERT_EQUAL(ESP_RST_POWERON, esp_reset_reason());
 

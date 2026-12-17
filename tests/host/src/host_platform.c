@@ -139,16 +139,20 @@ void host_restart_expect(bool on) {
   s_restart_expected = on;
 }
 
+void host_restart_finish(void) {
+  s_restart_expected = false;
+  longjmp(s_restart_point, 1);
+}
+
 void esp_restart(void) {
   s_restarts++;
-  if (host_in_task()) {
-    host_fail("esp_restart() called from a task: call the code that restarts from the test, in HOST_EXPECT_RESTART");
-  }
   if (!s_restart_expected) {
     host_fail("esp_restart() called outside HOST_EXPECT_RESTART");
   }
-  s_restart_expected = false;
-  longjmp(s_restart_point, 1);
+  if (host_in_task()) {
+    host_task_restart();
+  }
+  host_restart_finish();
 }
 
 esp_reset_reason_t esp_reset_reason(void) {

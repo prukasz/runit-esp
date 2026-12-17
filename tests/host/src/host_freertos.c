@@ -57,6 +57,7 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER; /* hands the turn ove
 static __thread host_task_t* s_self;                       /* the task this thread is; NULL in the test's thread */
 static unsigned long s_progress;
 static bool s_isr;
+static bool s_restarted;
 static int s_critical;                                     /* critical sections held, every mux together */
 
 /**
@@ -238,6 +239,28 @@ bool host_in_task(void) {
   return s_self != NULL;
 }
 
+void host_task_restart(void) {
+  host_task_t* t = s_self;
+  t->ended = true;
+  s_progress++;
+  vTaskDelete(NULL);
+  pthread_mutex_lock(&s_lock);
+  s_restarted = true;
+  t->turn = false;
+  pthread_cond_signal(&t->back);
+  pthread_mutex_unlock(&s_lock);
+  pthread_exit(NULL);
+  __builtin_unreachable();
+}
+
+static void run_turn(host_task_t* t) {
+  fake_task_run(t->handle);
+  if (s_restarted) {
+    s_restarted = false;
+    host_restart_finish();
+  }
+}
+
 /** @brief Fails the test when the test API is called from a task. */
 static void require_test_thread(const char* what) {
   if (s_self != NULL) {
@@ -271,7 +294,7 @@ static bool run_pass(void) {
       break;
     }
     done[next_i] = true;
-    fake_task_run(next->handle);
+    run_turn(next);
   }
   return s_progress != before;
 }
@@ -309,7 +332,7 @@ void host_task_run(TaskHandle_t task) {
   if (t == NULL) {
     host_fail("host_task_run: not a live task");
   }
-  fake_task_run(t->handle);
+  run_turn(t);
 }
 
 uint64_t host_now_ms(void) {
@@ -350,6 +373,7 @@ void host_critical_exit(portMUX_TYPE* mux) {
 
 void host_freertos_reset(void) {
   s_isr = false;
+  s_restarted = false;
 }
 
 void host_freertos_verify(bool report) {
