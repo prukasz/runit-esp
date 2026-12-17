@@ -86,7 +86,7 @@ enum { SYS_DEVICE__CONTRACT_ID_0xFF };  // reserved: no contract takes it
  * every device that exists, by ID. One request in place of an INFO to every ID the asker keeps, which is an error for
  * each that does not exist.
  * @param[out] out The answer
- * @return NULL; ERR_CMD_BAD_LEN when the answer does not fit
+ * @return NULL; ERR_CMD_OUT_FULL when the answer does not fit
  */
 MUST_USE err_h sys_device_list(cmd_out_t* out);
 

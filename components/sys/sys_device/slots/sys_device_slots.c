@@ -146,10 +146,6 @@ bool sys_device_slot_is_suspended(uint8_t id) {
   return (flags_of(id) & (F_INSTALLED | F_SUSPENDED)) == (F_INSTALLED | F_SUSPENDED);
 }
 
-bool sys_device_slot_is_active(uint8_t id) {
-  return (flags_of(id) & (F_INSTALLED | F_SUSPENDED)) == F_INSTALLED;
-}
-
 bool sys_device_slot_is_system(uint8_t id) {
   return (flags_of(id) & (F_INSTALLED | F_SYSTEM)) == (F_INSTALLED | F_SYSTEM);
 }
@@ -332,27 +328,6 @@ err_h sys_device_slot_use(uint8_t user, uint8_t dep) {
   ERR_CHECK(exists, ERR_DEV_NOT_FOUND, .id = dep);
   ERR_CHECK(!cycle, ERR_DEV_CYCLE, .id = user, .dep = dep);
   return NULL;
-}
-
-err_h sys_device_slot_unuse(uint8_t user, uint8_t dep) {
-  ERR_CHECK(user < SYS_DEVICE_COUNT, ERR_DEV_BAD_ID, .id = user);
-  ERR_CHECK(dep < SYS_DEVICE_COUNT, ERR_DEV_BAD_ID, .id = dep);
-  ERR_CHECK(held_by_me(&s_slots[user]), ERR_DEV_NOT_LOCKED, .id = user);
-  table_lock();
-  s_slots[user].uses &= ~(1ULL << dep);
-  s_slots[dep].used_by &= ~(1ULL << user);
-  table_unlock();
-  return NULL;
-}
-
-uint64_t sys_device_slot_uses(uint8_t id) {
-  if (id >= SYS_DEVICE_COUNT) {
-    return 0;
-  }
-  table_lock();
-  const uint64_t mask = s_slots[id].uses;
-  table_unlock();
-  return mask;
 }
 
 uint64_t sys_device_slot_used_by(uint8_t id) {

@@ -55,9 +55,6 @@ bool sys_device_slot_is_installed(uint8_t id);
 /** @brief Whether the device is in the safe state (installed and suspended). */
 bool sys_device_slot_is_suspended(uint8_t id);
 
-/** @brief Whether the device takes calls (installed and not suspended). */
-bool sys_device_slot_is_active(uint8_t id);
-
 /** @brief Whether the device is the board's own (SYS_DEVICE_CREATE_SYSTEM): never removed. */
 bool sys_device_slot_is_system(uint8_t id);
 
@@ -186,17 +183,6 @@ sys_device_res_t* sys_device_slot_res_pop(uint8_t id);
  *         is installed and stays, ERR_DEV_CYCLE{user, dep} when `dep` uses `user` already, itself or through others
  */
 MUST_USE err_h sys_device_slot_use(uint8_t user, uint8_t dep);
-
-/**
- * @brief Takes back a sys_device_slot_use(): clears the bit in both masks. A dependency not declared is left as it is.
- * @param[in] user The device that used `dep`, its lock held
- * @param[in] dep  The device used
- * @return ERR_DEV_BAD_ID{id} past SYS_DEVICE_COUNT for either, ERR_DEV_NOT_LOCKED{user}
- */
-MUST_USE err_h sys_device_slot_unuse(uint8_t user, uint8_t dep);
-
-/** @brief Bit i set: device `id` uses the device in slot i. 0 for an ID past SYS_DEVICE_COUNT. */
-uint64_t sys_device_slot_uses(uint8_t id);
 
 /** @brief Bit i set: the device in slot i uses device `id`; REMOVE of it is refused while any. */
 uint64_t sys_device_slot_used_by(uint8_t id);

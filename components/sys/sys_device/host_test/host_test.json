@@ -1,0 +1,12 @@
+{
+  "sources":  ["slots/sys_device_slots.c", "registry/sys_device_registry.c", "call/sys_device_call.c",
+               "remote/sys_device_remote_slot.c"],
+  "includes": [".", "errors", "events", "slots", "registry", "remote"],
+  "deps":     ["errors", "cmd", "sys_event", "utils"],
+  "support":  ["tspy.c", "tdev.c", "tplain.c", "tbad.c", "tbad0.c"],
+  "variants": {
+    "default": {},
+    "small":   {"config": {"CONFIG_SYS_DEVICE_EVENT_HOLD_BYTES": "32", "CONFIG_SYS_DEVICE_LOCK_TIMEOUT_MS": "100",
+                         "CONFIG_SYS_DEVICE_INTERCEPTORS": "3"}}
+  }
+}
