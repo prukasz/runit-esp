@@ -23,3 +23,9 @@ Every module has a `<module>.md` next to its code, for example `components/sys/s
 ## Descriptors
 
 The JSON descriptors (devices, contracts, providers, VM blocks, error texts) live next to their code. Their schemas are in `schemas/`. After you change one, or a marked enum, a `#@limit` option or an error map, run `tools/descriptors/sync.sh` (or `sync.ps1`, or the VS Code task "runIT: sync descriptors") and commit the updated `errors.json`. See `tools/descriptors/README.md`.
+
+## Tests
+
+A module's tests run on a PC, against the board's real configuration: `python tests/host/run.py` (gcc and Python 3). They
+live in the module's `host_test/` folder. Read `tests/README.md` before writing one; the harness is described in
+`tests/host/README.md`. A change to a module's logic comes with tests that fail without it.

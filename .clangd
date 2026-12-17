@@ -22,3 +22,10 @@ Diagnostics:
     Suppress:
         - pp_file_not_found
         - unused-includes
+---
+# The host tests: the harness and every suite's host_test/ read the commands of the last run of tests/host/run.py
+# (build_host/compile_commands.json). The workspace's --query-driver must cover the host gcc for its system headers.
+If:
+    PathMatch: [tests/host/.*, .*/host_test/.*]
+CompileFlags:
+    CompilationDatabase: build_host
