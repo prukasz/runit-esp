@@ -1,0 +1,6 @@
+{
+  "sources": ["sys_tcp.c"],
+  "includes": [".", "errors", "host_test"],
+  "deps": ["errors"],
+  "support": ["fake_lwip.c"]
+}
