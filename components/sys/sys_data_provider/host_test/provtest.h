@@ -74,6 +74,20 @@ typedef struct {
 } tprov_seen_t;
 
 extern tprov_seen_t tprov_seen[256];
+
+/** @brief One packet a provider's `in` got (what goes onto its line), its first bytes. */
+typedef struct {
+  uint8_t id;        /**< The provider */
+  uint8_t flags;     /**< Its send flags */
+  uint16_t len;      /**< Its bytes */
+  uint8_t data[40];  /**< Its first bytes */
+} tprov_pkt_t;
+
+#define TPROV_LOG_MAX 64
+
+/** @brief Every packet the providers' `in` got, in order, the first TPROV_LOG_MAX. */
+extern tprov_pkt_t tprov_log[TPROV_LOG_MAX];
+extern uint32_t tprov_logged;
 /** @brief The calls into the drivers in order: "C<id> " / "c<id> " the start and the end of create, "X<id> "
  *         remove, "I<id> " / "i<id> " the start and the end of `in`, "O<id> " an own op. */
 extern char tprov_trace[512];
@@ -82,6 +96,7 @@ extern char tprov_trace[512];
 static inline void tprov_reset(void) {
   memset(tprov_seen, 0, sizeof tprov_seen);
   tprov_trace[0] = '\0';
+  tprov_logged = 0;
 }
 
 /* ---- creating providers ------------------------------------------------------------------------------------------ */
@@ -177,10 +192,17 @@ static inline void assert_ev(uint32_t i, uint32_t tag, uint8_t source, uint16_t 
 
 /* ---- reports ----------------------------------------------------------------------------------------------------- */
 
+#define REPORTS_MAX 16
+
 static __attribute__((unused)) uint32_t s_reported;
+/** @brief The tags of the reported chains, the first REPORTS_MAX. */
+static __attribute__((unused)) uint32_t s_report_tags[REPORTS_MAX];
 
 static inline void sink(err_h chain, const cmd_req_t* cmd) {
-  (void)chain, (void)cmd;
+  (void)cmd;
+  if (s_reported < REPORTS_MAX) {
+    s_report_tags[s_reported] = err_tag(chain);
+  }
   s_reported++;
 }
 

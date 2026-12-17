@@ -10,6 +10,8 @@
 ERR_MODULE_DEFINE(MODULE_ID_ERRTEST, ERR_ERRTEST_MAP)
 
 tprov_seen_t tprov_seen[256];
+tprov_pkt_t tprov_log[TPROV_LOG_MAX];
+uint32_t tprov_logged;
 char tprov_trace[512];
 
 static void trace(char what, uint8_t id) {
@@ -65,6 +67,14 @@ static void in_fn(data_matrix_port_t* self, data_matrix_port_id_t from, uint8_t 
   s->flags = flags;
   s->len = len;
   memcpy(s->data, data, len < sizeof s->data ? len : sizeof s->data);
+  if (tprov_logged < TPROV_LOG_MAX) {
+    tprov_pkt_t* k = &tprov_log[tprov_logged];
+    k->id = c->id;
+    k->flags = flags;
+    k->len = (uint16_t)len;
+    memcpy(k->data, data, len < sizeof k->data ? len : sizeof k->data);
+  }
+  tprov_logged++;
   if (s->hold_ms != 0u) {
     vTaskDelay(pdMS_TO_TICKS(s->hold_ms));
   }

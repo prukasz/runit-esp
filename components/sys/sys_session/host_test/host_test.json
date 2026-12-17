@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_session.c", "router/sys_session_router.c"],
+  "includes": [".", "errors", "router", "internal"],
+  "deps":     ["sys_data_provider", "board_id", "router_queue"]
+}
