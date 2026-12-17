@@ -1,0 +1,6 @@
+{
+  "sources": ["sys_spi_contract.c"],
+  "includes": [".", "..", "errors"],
+  "deps": ["sys_device"],
+  "support": ["tspi_bus.c"]
+}
