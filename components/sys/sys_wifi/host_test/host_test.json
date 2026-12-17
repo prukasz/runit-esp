@@ -1,0 +1,6 @@
+{
+  "sources": ["sys_wifi.c", "router/sys_wifi_router.c"],
+  "includes": [".", "errors", "router", "host_test"],
+  "deps": ["router", "timer"],
+  "support": ["fake_esp_wifi.c"]
+}
