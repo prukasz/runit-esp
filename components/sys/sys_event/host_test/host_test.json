@@ -1,0 +1,10 @@
+{
+  "sources":  ["sys_event.c"],
+  "includes": [".", "errors"],
+  "deps":     ["errors", "utils"],
+  "variants": {
+    "default": {},
+    "small":   {"config": {"CONFIG_SYS_EVENT_MAX_SUBS": "4", "CONFIG_SYS_EVENT_DATA_MAX": "8",
+                           "CONFIG_SYS_EVENT_SYS_QUEUE_BYTES": "256", "CONFIG_SYS_EVENT_DEVICE_QUEUE_BYTES": "256"}}
+  }
+}
