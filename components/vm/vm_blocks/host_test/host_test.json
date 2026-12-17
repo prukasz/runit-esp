@@ -1,0 +1,20 @@
+{
+  "sources": [
+    "core/expr_core/vm_expr_core.c"
+  ],
+  "includes": [
+    ".",
+    "core/expr_core",
+    "core/branch_core",
+    "core/time_core",
+    "../vm_screen_adapter",
+    "../vm_screen_adapter/errors"
+  ],
+  "deps": [
+    "vm_core"
+  ],
+  "config": {
+    "CONFIG_ERRORS_POOL_BLOCK_SIZE": "40"
+  },
+  "timeout": 20
+}
