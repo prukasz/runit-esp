@@ -1,0 +1,6 @@
+{
+  "sources":  ["sys_device_event_contract.c"],
+  "includes": ["."],
+  "deps":     ["sys_device"],
+  "support":  ["tlisten.c"]
+}
