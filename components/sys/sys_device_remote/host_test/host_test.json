@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_device_remote.c", "router/sys_device_remote_router.c"],
+  "includes": [".", "config", "errors", "router"],
+  "deps":     ["sys_watch", "sys_device", "sys_device_router"]
+}
