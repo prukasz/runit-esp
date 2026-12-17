@@ -1,0 +1,6 @@
+{
+  "sources":  ["sys_display_contract.c"],
+  "includes": [".", "errors", ".."],
+  "deps":     ["sys_device", "sys_io_contract"],
+  "support":  ["tdisp.c"]
+}
