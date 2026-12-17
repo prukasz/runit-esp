@@ -40,6 +40,9 @@ WARN_FLAGS = [
 ]
 # UNITY_SUPPORT_64: the firmware's times are 64-bit, and Unity leaves 64-bit asserts out by itself with 4-byte pointers.
 HOST_FLAGS = ["-pthread", "-g", "-Og", "-fno-omit-frame-pointer", "-DUNITY_SKIP_DEFAULT_RUNNER", "-DUNITY_SUPPORT_64"]
+if os.name == "nt":
+    # Newlib (ESP-IDF) and glibc define __always_inline and __packed in <sys/cdefs.h>; MinGW does not.
+    HOST_FLAGS += ["-D__always_inline=inline __attribute__((__always_inline__))", "-D__packed=__attribute__((__packed__))"]
 # Vendored code keeps its own style: only errors stop it, its warnings are not ours to fix.
 VENDOR_FLAGS = ["-std=gnu23", "-D_GNU_SOURCE", "-w"]
 
