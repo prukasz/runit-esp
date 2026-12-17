@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]  # runit-esp
 COMPONENTS_DIR = ROOT / "components"
 CONFIG_DIR = ROOT / "config"
 SCHEMAS_DIR = ROOT / "schemas"
-SKIP_DIRS = {"build", ".git", "host"}
+SKIP_DIRS = {"build", ".git", "host", "host_test"}
 
 
 def _options():
