@@ -1,0 +1,6 @@
+{
+  "sources":  ["sys_device_timer.c"],
+  "includes": ["."],
+  "deps":     ["sys_device", "timer"],
+  "support":  ["ttim.c"]
+}
