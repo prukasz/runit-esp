@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_device_policy.c", "router/sys_device_policy_router.c"],
+  "includes": [".", "router"],
+  "deps":     ["sys_system", "sys_actions"]
+}
