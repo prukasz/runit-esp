@@ -1,0 +1,5 @@
+{
+  "sources":  ["sys_device_router.c"],
+  "includes": ["."],
+  "deps":     ["sys_device", "router"]
+}
