@@ -23,6 +23,8 @@
 #include "core/iterate/vm_block_iterate.c"
 #include "core/latch/vm_block_latch.c"
 #include "core/map/vm_block_map.c"
+#include "core/mqtt_recv/vm_block_mqtt_recv.c"
+#include "core/mqtt_send/vm_block_mqtt_send.c"
 #include "core/on_event/vm_block_on_event.c"
 #include "core/periodic/vm_block_periodic.c"
 #include "core/random/vm_block_random.c"
@@ -51,12 +53,67 @@ err_h vm_screen_adapter_show(uint8_t screen_id) {
   return NULL;
 }
 
+/* Mock of sys_mqtt_link for MQTT_SEND and MQTT_RECV host tests. */
+static uint8_t s_mqtt_tx_channel;
+static char s_mqtt_tx_buf[SYS_MQTT_LINK_RX_MAX + 1u];
+static size_t s_mqtt_tx_len;
+static uint32_t s_mqtt_tx_count;
+static bool s_mqtt_offline;
+
+static uint8_t s_mqtt_rx_channel;
+static uint8_t s_mqtt_rx_buf[SYS_MQTT_LINK_RX_MAX];
+static size_t s_mqtt_rx_len;
+static uint32_t s_mqtt_rx_seq;
+
+err_h sys_mqtt_link_send(uint8_t id, const uint8_t* data, uint32_t len, uint8_t flags, uint32_t wait_ms) {
+  (void)flags;
+  (void)wait_ms;
+  if (s_mqtt_offline) {
+    return ERR_NEW(ERR_MQTT_NOT_CONNECTED);
+  }
+  s_mqtt_tx_channel = id;
+  s_mqtt_tx_len = len < SYS_MQTT_LINK_RX_MAX ? (size_t)len : SYS_MQTT_LINK_RX_MAX;
+  memcpy(s_mqtt_tx_buf, data, s_mqtt_tx_len);
+  s_mqtt_tx_buf[s_mqtt_tx_len] = '\0';
+  s_mqtt_tx_count++;
+  return NULL;
+}
+
+bool sys_mqtt_link_poll_rx(uint8_t id, uint32_t* seq, uint8_t* buf, size_t max_len, size_t* out_len) {
+  if (id != s_mqtt_rx_channel || s_mqtt_rx_seq == 0u || *seq == s_mqtt_rx_seq) {
+    return false;
+  }
+  size_t n = s_mqtt_rx_len < max_len ? s_mqtt_rx_len : max_len;
+  memcpy(buf, s_mqtt_rx_buf, n);
+  *out_len = n;
+  *seq = s_mqtt_rx_seq;
+  return true;
+}
+
+static void mqtt_inject_rx(uint8_t channel, const char* text) {
+  s_mqtt_rx_channel = channel;
+  s_mqtt_rx_len = strlen(text);
+  if (s_mqtt_rx_len > SYS_MQTT_LINK_RX_MAX) {
+    s_mqtt_rx_len = SYS_MQTT_LINK_RX_MAX;
+  }
+  memcpy(s_mqtt_rx_buf, text, s_mqtt_rx_len);
+  s_mqtt_rx_seq++;
+}
+
 void setUp(void) {
   vmh_clean();
   s_action = 0;
   s_actions = 0;
   s_screen = 0;
   s_shows = 0;
+  s_mqtt_tx_channel = 0;
+  s_mqtt_tx_buf[0] = '\0';
+  s_mqtt_tx_len = 0;
+  s_mqtt_tx_count = 0;
+  s_mqtt_offline = false;
+  s_mqtt_rx_channel = 0;
+  s_mqtt_rx_len = 0;
+  s_mqtt_rx_seq = 0;
 }
 
 void tearDown(void) {
@@ -1108,4 +1165,200 @@ void test_on_event_pulses_on_the_pass_of_a_matching_event_with_its_value(void) {
   vmh_pass();
   TEST_ASSERT_FALSE(vmh_get_b(eno));
   TEST_ASSERT_EQUAL_INT32(33, vmh_get_i32(value, 0));
+}
+
+/* ---- MQTT_SEND, MQTT_RECV ---- */
+
+void test_mqtt_send_publishes_on_rising_edge_and_ignores_offline(void) {
+  vmh_prog_t p;
+  vmh_init(&p);
+  const uint16_t en = vmh_b(&p, false), val = vmh_f(&p, 23.5f), eno = vmh_b(&p, false);
+  static const vm_block_mqtt_send_data_t cfg = {.channel = 0x10u};
+  const vmh_blk_t b = {.type = VM_BLK_MQTT_SEND, .nin = 1, .in = {vmh_pin(&p, val)}, .nen = 1, .en = {vmh_pin(&p, en)},
+                       .state = &cfg, .state_len = sizeof(cfg), .has_eno = true, .eno = eno};
+  vmh_block(&p, &b);
+  vmh_start_scan(&p);
+
+  vmh_pass();
+  TEST_ASSERT_EQUAL_UINT32(0, s_mqtt_tx_count);
+  TEST_ASSERT_FALSE(vmh_get_b(eno));
+
+  TEST_ASSERT_NULL(vmh_write_b(en, true));
+  vmh_pass();
+  TEST_ASSERT_EQUAL_UINT32(1, s_mqtt_tx_count);
+  TEST_ASSERT_EQUAL_UINT8(0x10u, s_mqtt_tx_channel);
+  TEST_ASSERT_EQUAL_STRING("23.5", s_mqtt_tx_buf);
+  TEST_ASSERT_TRUE(vmh_get_b(eno));
+
+  vmh_pass();
+  TEST_ASSERT_EQUAL_UINT32(1, s_mqtt_tx_count);
+  TEST_ASSERT_FALSE(vmh_get_b(eno));
+
+  s_mqtt_offline = true;
+  TEST_ASSERT_NULL(vmh_write_b(en, false));
+  vmh_pass();
+  TEST_ASSERT_NULL(vmh_write_b(en, true));
+  vmh_pass();
+  TEST_ASSERT_EQUAL_UINT32(1, s_mqtt_tx_count);
+  TEST_ASSERT_FALSE(vmh_get_b(eno));
+}
+
+void test_mqtt_send_with_no_channel_rejects_the_program(void) {
+  vmh_prog_t p;
+  vmh_init(&p);
+  const uint16_t val = vmh_i32(&p, 1);
+  static const vm_block_mqtt_send_data_t cfg = {.channel = 0u};
+  const vmh_blk_t b = {.type = VM_BLK_MQTT_SEND, .nin = 1, .in = {vmh_pin(&p, val)},
+                       .state = &cfg, .state_len = sizeof(cfg)};
+  vmh_block(&p, &b);
+  TEST_ASSERT_TRUE(vmh_has(vmh_load(&p), ERR_VM_BLK_BAD_SHAPE));
+}
+
+void test_mqtt_recv_pulses_and_parses_numbers_and_keywords(void) {
+  vmh_prog_t p;
+  vmh_init(&p);
+  const uint16_t out = vmh_f(&p, 0.0f), eno = vmh_b(&p, false);
+  static const vm_block_mqtt_recv_data_t cfg = {.channel = 0x11u};
+  const vmh_blk_t b = {.type = VM_BLK_MQTT_RECV, .nout = 1, .out = {out},
+                       .state = &cfg, .state_len = sizeof(cfg), .has_eno = true, .eno = eno};
+  vmh_block(&p, &b);
+  vmh_start_scan(&p);
+
+  vmh_pass();
+  TEST_ASSERT_FALSE(vmh_get_b(eno));
+
+  mqtt_inject_rx(0x11u, "42.25");
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(eno));
+  TEST_ASSERT_EQUAL_FLOAT(42.25f, vmh_get_f(out, 0));
+
+  vmh_pass();
+  TEST_ASSERT_FALSE(vmh_get_b(eno));
+  TEST_ASSERT_EQUAL_FLOAT(42.25f, vmh_get_f(out, 0));
+
+  mqtt_inject_rx(0x11u, "true");
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(eno));
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, vmh_get_f(out, 0));
+}
+
+void test_mqtt_json_folder_send_and_recv_pointer_roundtrip(void) {
+  vmh_prog_t p;
+  vmh_init(&p);
+
+  const uint16_t temp = vmh_obj(&p, VM_OBJ_F, 1, VM_OBJ_F_MUTABLE, "temp");
+  const float tv = 23.5f;
+  vmh_data(&p, temp, 0, &tv, sizeof(tv));
+  const uint16_t ok = vmh_obj(&p, VM_OBJ_B, 1, VM_OBJ_F_MUTABLE, "ok");
+  const uint8_t ov = 1u;
+  vmh_data(&p, ok, 0, &ov, sizeof(ov));
+  const uint16_t folder = vmh_obj(&p, VM_OBJ_PTR, 2, VM_OBJ_F_MUTABLE, "telemetry");
+  const uint16_t kids[2] = {temp, ok};
+  vmh_data(&p, folder, 0, kids, sizeof(kids));
+
+  const uint16_t rx_ptr = vmh_obj(&p, VM_OBJ_PTR, 1, VM_OBJ_F_MUTABLE, "rx");
+  const uint16_t send_eno = vmh_b(&p, false);
+  const uint16_t recv_eno = vmh_b(&p, false);
+  const uint16_t echo_en = vmh_b(&p, false);
+  const uint16_t echo_eno = vmh_b(&p, false);
+  const uint16_t step_val = vmh_i32(&p, 5);
+
+  /* Accessor `rx[0].motor.speed` (VM_IDX_LITERAL 0, VM_IDX_NAME "motor", VM_IDX_NAME "speed"). */
+  uint8_t speed_steps[32];
+  size_t pos = 0;
+  const vm_wire_idx_literal_t s0 = {.kind = VM_IDX_LITERAL, .value = 0};
+  memcpy(speed_steps + pos, &s0, sizeof s0);
+  pos += sizeof s0;
+  const vm_wire_idx_name_t s1 = {.kind = VM_IDX_NAME, .name_len = 5};
+  memcpy(speed_steps + pos, &s1, sizeof s1);
+  pos += sizeof s1;
+  memcpy(speed_steps + pos, "motor", 5);
+  pos += 5;
+  const vm_wire_idx_name_t s2 = {.kind = VM_IDX_NAME, .name_len = 5};
+  memcpy(speed_steps + pos, &s2, sizeof s2);
+  pos += sizeof s2;
+  memcpy(speed_steps + pos, "speed", 5);
+  pos += 5;
+  const uint16_t speed_acc = vmh_acc(&p, rx_ptr, 3, speed_steps, (uint8_t)pos);
+
+  static const vm_block_mqtt_send_data_t send_cfg = {.channel = 0x12u};
+  static const vm_block_mqtt_recv_data_t recv_cfg = {.channel = 0x12u};
+  static const vm_block_increment_data_t inc_cfg = {.step = 5.0f, .dir = VM_INC_UP};
+  static const vm_block_mqtt_send_data_t echo_cfg = {.channel = 0x13u};
+  const vmh_blk_t b_send = {.type = VM_BLK_MQTT_SEND, .nin = 1, .in = {vmh_pin(&p, folder)},
+                            .state = &send_cfg, .state_len = sizeof(send_cfg), .has_eno = true, .eno = send_eno};
+  const vmh_blk_t b_recv = {.type = VM_BLK_MQTT_RECV, .nout = 1, .out = {rx_ptr},
+                            .state = &recv_cfg, .state_len = sizeof(recv_cfg), .has_eno = true, .eno = recv_eno};
+  const vmh_blk_t b_inc = {.type = VM_BLK_INCREMENT, .nin = 2, .in = {speed_acc, vmh_pin(&p, step_val)},
+                           .nen = 1, .en = {vmh_pin(&p, recv_eno)},
+                           .state = &inc_cfg, .state_len = sizeof(inc_cfg)};
+  const vmh_blk_t b_echo = {.type = VM_BLK_MQTT_SEND, .nin = 1, .in = {vmh_pin(&p, rx_ptr)},
+                            .nen = 1, .en = {vmh_pin(&p, echo_en)},
+                            .state = &echo_cfg, .state_len = sizeof(echo_cfg), .has_eno = true, .eno = echo_eno};
+  vmh_block(&p, &b_send);
+  vmh_block(&p, &b_recv);
+  vmh_block(&p, &b_inc);
+  vmh_block(&p, &b_echo);
+  vmh_start_scan(&p);
+
+  /* Pass 1: MQTT_SEND serializes static folder as JSON. */
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(send_eno));
+  TEST_ASSERT_EQUAL_STRING("{\"temp\":23.5,\"ok\":true}", s_mqtt_tx_buf);
+
+  /* Pass 2: Inject nested JSON -> MQTT_RECV links dynamic tree into rx_ptr[0] -> INCREMENT mutates rx[0].motor.speed (+5). */
+  mqtt_inject_rx(0x12u, "{\"motor\":{\"speed\":120},\"ok\":false}");
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(recv_eno));
+
+  /* Pass 3: MQTT_SEND wired directly to named Reference `rx_ptr` publishes unwrapped modified JSON. */
+  TEST_ASSERT_NULL(vmh_write_b(echo_en, true));
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(echo_eno));
+  TEST_ASSERT_EQUAL_UINT8(0x13u, s_mqtt_tx_channel);
+  TEST_ASSERT_EQUAL_STRING("{\"motor\":{\"speed\":125},\"ok\":false}", s_mqtt_tx_buf);
+}
+
+void test_mqtt_json_string_field_copies_into_fixed_text_var(void) {
+  vmh_prog_t p;
+  vmh_init(&p);
+  const uint16_t rx_ptr = vmh_obj(&p, VM_OBJ_PTR, 1, VM_OBJ_F_MUTABLE, "rx");
+  const uint16_t recv_eno = vmh_b(&p, false);
+  const uint16_t msg_buf = vmh_obj(&p, VM_OBJ_STR, 32, VM_OBJ_F_MUTABLE, "msg");
+
+  uint8_t msg_steps[24];
+  size_t pos = 0;
+  const vm_wire_idx_literal_t s0 = {.kind = VM_IDX_LITERAL, .value = 0};
+  memcpy(msg_steps + pos, &s0, sizeof s0);
+  pos += sizeof s0;
+  const vm_wire_idx_name_t s1 = {.kind = VM_IDX_NAME, .name_len = 3};
+  memcpy(msg_steps + pos, &s1, sizeof s1);
+  pos += sizeof s1;
+  memcpy(msg_steps + pos, "msg", 3);
+  pos += 3;
+  const uint16_t msg_acc = vmh_acc(&p, rx_ptr, 2, msg_steps, (uint8_t)pos);
+
+  static const vm_block_mqtt_recv_data_t recv_cfg = {.channel = 0x14u};
+  static const vm_block_set_data_t set_cfg = {.value = 0.0f};
+  const vmh_blk_t b_recv = {.type = VM_BLK_MQTT_RECV, .nout = 1, .out = {rx_ptr},
+                            .state = &recv_cfg, .state_len = sizeof(recv_cfg), .has_eno = true, .eno = recv_eno};
+  const vmh_blk_t b_set = {.type = VM_BLK_SET, .nin = 2, .in = {msg_acc, vmh_pin(&p, msg_buf)},
+                           .nen = 1, .en = {vmh_pin(&p, recv_eno)},
+                           .state = &set_cfg, .state_len = sizeof(set_cfg)};
+  vmh_block(&p, &b_recv);
+  vmh_block(&p, &b_set);
+  vmh_start_scan(&p);
+
+  mqtt_inject_rx(0x14u, "{\"msg\":\"Hello ESP32!\"}");
+  vmh_pass();
+  TEST_ASSERT_TRUE(vmh_get_b(recv_eno));
+  vm_obj_h out = vm_obj_get_by_id(msg_buf);
+  TEST_ASSERT_NOT_NULL(out);
+  TEST_ASSERT_EQUAL_STRING("Hello ESP32!", (const char*)out->payload);
+
+  /* Shorter string overwrites and NUL-pads the remaining bytes cleanly. */
+  mqtt_inject_rx(0x14u, "{\"msg\":\"OK\"}");
+  vmh_pass();
+  TEST_ASSERT_EQUAL_STRING("OK", (const char*)out->payload);
+  TEST_ASSERT_EQUAL_UINT8(0u, out->payload[3]);
 }

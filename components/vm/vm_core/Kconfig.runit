@@ -145,7 +145,7 @@ menu "VM Configuration"
         #@limit @alias Dynamic objects @unit objects
         config VM_DYN_MAX
             int "Maximum concurrent dynamic objects"
-            default 128
+            default 256
             help
                 Upper ceiling of live dynamically registered objects on the heap.
 

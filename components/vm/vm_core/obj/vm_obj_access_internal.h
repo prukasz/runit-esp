@@ -152,6 +152,11 @@ MUST_USE err_h vm_internal_scalar_payload_check(vm_obj_payload_t p, vm_obj_h own
 static __always_inline err_h vm_acc_scalar(const vm_accessor_t* acc, vm_obj_payload_t* out) {
   err_h e = vm_acc_resolve(acc, out);
   if (unlikely(e)) return e;
+  if (unlikely(acc->count > 0u && out->type == VM_OBJ_PTR && out->ptr != NULL && out->count == 1u)) {
+    vm_obj_h linked = *(vm_obj_h*)out->ptr;
+    if (unlikely(!linked)) return vm_err_null_obj(acc->id, acc->count, vm_obj_get_id(out->owner));
+    *out = vm_make_payload(linked);
+  }
   if (unlikely(!out->count || !vm_type_is_scalar(out->type))) return vm_internal_scalar_payload_check(*out, out->owner, acc->id);
   return NULL;
 }
@@ -252,6 +257,11 @@ static __always_inline err_h vm_internal_set_scalar_usr(const vm_accessor_t* acc
   vm_obj_payload_t p;
   err_h e = vm_acc_resolve(acc, &p);
   if (unlikely(e)) return e;
+  if (unlikely(acc->count > 0u && p.type == VM_OBJ_PTR && p.ptr != NULL && p.count == 1u)) {
+    vm_obj_h linked = *(vm_obj_h*)p.ptr;
+    if (unlikely(!linked)) return vm_err_null_obj(acc->id, acc->count, vm_obj_get_id(p.owner));
+    p = vm_make_payload(linked);
+  }
   if (unlikely(!p.owner->head.f.mutable || p.owner->head.f.usr_protected)) return vm_internal_obj_writable(p.owner, true);
   if (unlikely(!p.count)) return vm_obj_oob_err(vm_obj_get_id(p.owner), 0);
   return vm_internal_store(p.owner, p.ptr, p.type, v, src_type);

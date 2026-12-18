@@ -268,6 +268,32 @@ err_h slot_store(vm_obj_h owner, vm_obj_h* cell, vm_obj_h child) {
  * @return NULL on success, or ERR_VM_OBJ_COPY_MISMATCH.
  */
 static MUST_USE err_h copy_values(vm_obj_payload_t s, vm_obj_payload_t d, vm_obj_h d_owner, bool commit) {
+  if (s.type == VM_OBJ_STR && d.type == VM_OBJ_STR) {
+    /* Strings of different buffer capacities copy cleanly (e.g. dynamic JSON string -> fixed display text variable),
+     * truncating to destination capacity and NUL-padding trailing bytes. */
+    const uint8_t* sp = (const uint8_t*)s.ptr;
+    uint8_t* dp = (uint8_t*)d.ptr;
+    size_t slen = 0u;
+    while (slen < s.count && sp[slen] != '\0') slen++;
+    const size_t copy = slen < d.count ? slen : (size_t)d.count;
+    if (commit && likely(sp != dp)) {
+      bool differs = (copy > 0u && memcmp(dp, sp, copy) != 0);
+      if (!differs) {
+        for (size_t i = copy; i < d.count; i++) {
+          if (dp[i] != 0u) {
+            differs = true;
+            break;
+          }
+        }
+      }
+      if (vm_obj_write_counts(d_owner, differs)) {
+        if (copy > 0u) memmove(dp, sp, copy);
+        if (copy < d.count) memset(dp + copy, 0, d.count - copy);
+        vm_obj_touch(d_owner);
+      }
+    }
+    return NULL;
+  }
   uint8_t w = vm_type_width((vm_obj_t_e)s.type);
   if (unlikely(s.type != d.type || s.count != d.count || w == 0)) {
     return ERR_NEW(ERR_VM_OBJ_COPY_MISMATCH, .src_type = s.type, .dst_type = d.type, .src_size = s.count, .dst_size = d.count);
@@ -353,10 +379,23 @@ static MUST_USE err_h copy_checked(vm_obj_payload_t s, vm_obj_payload_t d, vm_ob
   return copy_tree(s, d, d_owner, 0, true, user);
 }
 
+static MUST_USE err_h deref_ptr_slot(const vm_accessor_t* acc, vm_obj_payload_t* p) {
+  if (acc->count > 0u && p->type == VM_OBJ_PTR && p->ptr != NULL && p->count == 1u) {
+    vm_obj_h linked = *(vm_obj_h*)p->ptr;
+    if (unlikely(!linked)) {
+      return vm_err_null_obj(acc->id, acc->count, vm_obj_get_id(p->owner));
+    }
+    *p = vm_make_payload(linked);
+  }
+  return NULL;
+}
+
 err_h vm_internal_obj_copy_content(const vm_accessor_t* source, const vm_accessor_t* target, bool user) {
   vm_obj_payload_t src, dst;
   ERR_TRY(vm_acc_resolve(source, &src));
   ERR_TRY(vm_acc_resolve(target, &dst));
+  ERR_TRY(deref_ptr_slot(source, &src));
+  ERR_TRY(deref_ptr_slot(target, &dst));
   return copy_checked(src, dst, dst.owner, user);
 }
 

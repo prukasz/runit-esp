@@ -1,0 +1,43 @@
+{
+  "$schema": "../../../../../schemas/vm-block.schema.json",
+  "schemaVersion": 3,
+  "kind": "vm-block",
+  "id": "mqtt_send",
+  "alias": "MQTT send",
+  "description": "Publishes a value or folder as JSON on one of the project's MQTT channels (created in Connections) once each time its enable turns on.",
+  "category": "system",
+  "order": 40,
+  "tags": ["mqtt", "publish", "send", "json", "folder", "object", "wifi", "broker", "topic", "network", "channel"],
+  "integration": "core",
+  "activation": {
+    "kind": "enable-rising",
+    "text": "Publishes the value once each time its enable turns on. A pulse from Edge, Every or On event sends one message; a block with no enable sources sends once when the program starts."
+  },
+  "eno": {
+    "alias": "Sent",
+    "description": "A one-pass pulse on the pass the message was queued for MQTT publish. Stays off while the broker is offline."
+  },
+  "header": { "subtitle": "Send {value} to {channel}" },
+  "body": ["{channel}"],
+  "inputs": [
+    {
+      "id": "value",
+      "alias": "Value",
+      "description": "The folder, array, text, number or boolean to publish. Folders (including nested folders) and arrays are serialized as compact JSON; text variables are sent as raw UTF-8; single numbers and booleans are formatted as ASCII text.",
+      "value": "object",
+      "required": true
+    }
+  ],
+  "fields": [
+    {
+      "id": "channel",
+      "alias": "Channel",
+      "description": "The MQTT channel to publish on, created in Project -> Connections.",
+      "type": "mqtt_channel",
+      "raw_type": "u8",
+      "offset": 0,
+      "size": 1,
+      "required": true
+    }
+  ]
+}

@@ -2,8 +2,8 @@ menu "MQTT (sys_mqtt)"
 
     config SYS_MQTT_PROVIDERS_MAX
         int "Maximum MQTT topic providers"
-        default 8
-        range 1 16
+        default 16
+        range 1 32
         help
             Maximum concurrent MQTT providers (4 system providers plus runtime board-to-board and raw topic channels).
 
